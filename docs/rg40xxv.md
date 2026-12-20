@@ -7,10 +7,14 @@ replaces it during an app session before replacing it at boot.
 Read-only SSH observations from one handheld at the menu. No Retroflux
 binary, boot hook or app was run. `/mnt/vendor/oem/board.ini` contains
 `RG40xxV` without a trailing newline. The UI contains `RG40xxV` and `V1.1.1`;
-`/mnt/vendor/oem/version.ini` says `20260521`. **This image has a mod layer:**
-`/mnt/mod/ctrl/configs/ver.cfg` says `3.9.8`, the launcher calls its autostart
-script and its apps are installed. Don't assume the same hooks or helpers
-exist on an unmodified 1.1.1 image or on the RG35XX Plus.
+`/mnt/vendor/oem/version.ini` says `20260521`. These identifiers match
+[Anbernic's release listing](https://anbernic.com/pages/system-update).
+
+The owner had freshly flashed the card. The launcher calls
+`/mnt/mod/ctrl/autostart`, and `/mnt/mod/ctrl/configs/ver.cfg` says `3.9.8`.
+These paths describe the installed software, not the origin of the image.
+We haven't compared the files with the original download. Don't assume a
+separate mod was installed or that every build includes these helpers.
 
 ## Who launches what
 
@@ -64,7 +68,7 @@ run, not a requirement to copy their process-wide kill commands.
   `volumeCtrl.dge` process was running at the menu.
 - **Video:** the menu held `/dev/fb0`, `/dev/disp` and `/dev/ion`. HDMI was
   disconnected. `fb0` advertised 640×480 and 1280×1024 modes; virtual size
-  was 1280×1024 at 16 bpp. The mod's saved framebuffer record begins with
+  was 1280×1024 at 16 bpp. The saved `/mnt/mod/ctrl/configs/fb.cfg` begins with
   640×480 visible, 640×960 virtual, 32 bpp. Don't infer the SDL drawable size
   or pixel format from either snapshot. `/dev/mali0` and `mali_kbase` were
   present, with no DRM device nodes observed.
@@ -105,5 +109,5 @@ as an RG40XX V build or drop the model check to force a launch.
    logging SDL video driver, drawable size and controller events. Verify
    return to the menu before attempting a TF1 override.
 3. Verify power, battery, volume and safe shutdown behavior outside the
-   menu, then test recovery and TF2 on backed-up cards. A second firmware
-   sample is needed to distinguish vendor behavior from mod additions.
+   menu, then test recovery and TF2 on backed-up cards. Compare the launcher
+   and helpers with a verified vendor image before generalizing to other builds.

@@ -277,7 +277,7 @@ behavior only after measuring the stock firmware.
 - Brick: see [the stock firmware audit](docs/brick.md) for evidence and
   remaining cold boot, controller, graphics, audio, power and recovery checks.
 - Anbernic: the [RG40XX V audit](docs/rg40xxv.md) found a TF1 override in
-  `dmenu_ln` on a modified image. Verify app-mode hardware ownership there,
+  `dmenu_ln` on build `20260521`. Verify app-mode hardware ownership there,
   and independently check the Plus launcher, `tar` with gzip and TF2 mounts.
 - Both: `tar.gz` size is fine once cores are included (7z would bring back a
   bundled binary — last resort).
