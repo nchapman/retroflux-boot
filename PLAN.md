@@ -11,14 +11,14 @@ consumes its binary and depends on `retroflux-ui`; retroflux never learns what
 an update or boot message is.
 
 First two families: **TrimUI Brick** (`tg5040`) and **Anbernic RG35XX Plus**
-(`rg35xxplus`). Host scaffold and ARM smoke tests implemented. Hardware verification is still pending.
+(`rg35xxplus`). Host scaffold and ARM smoke tests implemented. [Brick firmware 1.1.1](docs/brick.md) inspected read-only; actual boots remain unverified.
 
 ## 1. Shape
 
 ```
 stock firmware
   └─▶ boot.sh (shell, one per family)              ← owns the sequence
-        handoff · device detect · storage · update · run frontend · request shutdown
+        handoff · device detect · storage · session prerequisites · update · run frontend · request shutdown
         │
         └─ calls shui (Rust, this repo, retroflux-ui) whenever a screen is needed   ← owns pixels
               message · progress · list
@@ -38,21 +38,22 @@ Rules:
 - **One directory per family.** `platforms/<family>/` holds its facts, hooks and
   handoff files. Adding a family touches nothing else.
 - **Retroflux knows only its environment and first presentation** (§9).
-- **No system tuning at launch.** No CPU, GPIO, mixer, radio, module, daemon,
-  framebuffer or PMIC changes. Require hardware evidence for exceptions.
+- **No system tuning at launch.** No CPU, GPIO, mixer, radio, module,
+  framebuffer or PMIC changes. Start only the Brick's vendor input helper
+  if needed; see the evidence in [the firmware audit](docs/brick.md).
 
 ## 2. What LessUI taught us (kept / dropped)
 
-Kept: the vendor handoff mechanisms (`trimui/app/MainUI` + `runtrimui.sh` shim;
-`dmenu.bin` on TF1); "the archive finishes the install" so first install and
+Kept: the Anbernic `dmenu.bin` on TF1; "the archive finishes the install" so first install and
 update are one path; backup → extract → rollback; the Anbernic TF1/TF2 rule;
 power off when the app exits, never fall through to stock mid-session; logs on
 the card; running the bootstrap from RAM before modifying the card; shui's
 command vocabulary and exit codes.
 
-Dropped: 7z + bundled 7z binary (→ `tar.gz`, stock busybox `tar`); appended
+Dropped: the TrimUI internal launcher shim (→ stock card hook);
+7z + bundled 7z binary (→ `tar.gz`, stock busybox `tar`); appended
 binary blobs in `dmenu.bin` (→ plain script); `.tmp_update/updater` cpuinfo
-dispatch (→ shim execs the runner directly); per-platform splash images and the
+dispatch (→ stock calls the runner directly); per-platform splash images and the
 asset pipeline (→ shui); bootlogo replacement; shui's daemon and `/tmp` file
 IPC (→ one-shot); generated launch.sh with awk-inlined hooks (→ hooks are
 plain functions); `LESSUI_*` env names; Makefiles with per-platform branches.
@@ -127,13 +128,15 @@ the only thing that ships and the only thing the tests run.
 **Boot sequence.** Check for the family's vendor binary before doing any work.
 Copy the running script to private temporary storage. Require a positive
 vendor model string (`Trimui Brick` or `RG35xxPlus`); otherwise return to
-stock without touching the card. Select storage and open the boot log. Recover an interrupted directory swap if necessary. The old shui
+stock without touching the card. Select storage and return to stock if there
+is no payload, backup or archive. Open the boot log, recover an interrupted
+directory swap if necessary, then check session prerequisites. The old shui
 wraps extraction when present; otherwise run tar directly. Validate the staged
-family, version, executables and any extra handoff copy before renaming the
+family, version, executables and matching handoff copy before renaming the
 system to `.prev` and the stage into place. Restore the old directory if the
 second rename fails. Discard a bad archive to avoid retrying on every boot.
 
-If no payload is available, exec stock with the original arguments. Otherwise
+If no payload is available, resume stock via the family hook. Otherwise
 export the environment (§6), run optional `auto.sh`, launch once, log the exit,
 sync, request `poweroff` and wait for shutdown. Never return to the vendor UI
 after a frontend session, even if shutdown fails. Update errors have a 30 s
@@ -149,11 +152,13 @@ has no prior version, so set up its handoff immediately.
 
 ### Handoff per family
 
-**tg5040** — `trimui/app/MainUI` is the composed script. The handoff preserves
-`runtrimui-original.sh`, installs a small embedded shim beside it by rename,
-and removes only our matching installer file from the card. The shim waits
-for the card and execs `.retroflux/tg5040/boot.sh`, tries the previous copy if
-interrupted between renames, or falls back to stock.
+**tg5040** — `System/starts/retroflux.sh` is the composed script. On stock
+1.1.1, `runtrimui.sh` calls this synchronously before the vendor UI stack.
+Return to the caller on fallback; never re-exec it. Require the virtual
+`TRIMUI Player1` controller before installation or launch. Start the stock
+`trimui_inputd` only when absent and bound the wait for an event node. Refresh
+the card hook only from the matching `retroflux.sh` copy, never a legacy
+firmware installer. No internal firmware writes.
 
 **rg35xxplus** — `dmenu.bin` is the composed script. Require mounted TF1.
 Use `/mnt/mmc` directly if it has a system, backup or archive. Otherwise use
@@ -172,7 +177,7 @@ TF1's `dmenu.bin` via a temporary file.
     ├── boot.sh                 = dist/boot-<family>.sh
     ├── shui                    from this repo's build
     ├── PLATFORM  VERSION       package identity and wrong-archive guard
-    ├── dmenu.bin               rg35xxplus: fresh copy for post_update
+    ├── retroflux.sh or dmenu.bin   named handoff copy, identical to boot.sh
     ├── launch.sh               = payload/launch.sh (this repo)
     └── retroflux-brick  lib/ … payload, from the retroflux build
 ```
@@ -185,10 +190,11 @@ How the frontend is started on a device is this repo's business.
 
 | Family | `dist/retroflux-<ver>-<family>.zip` |
 | --- | --- |
-| tg5040 | `trimui/app/MainUI`, `Retroflux.tar.gz`, `README.txt` |
+| tg5040 | `System/starts/retroflux.sh`, `Retroflux.tar.gz`, `README.txt` |
 | rg35xxplus | `dmenu.bin`, `Retroflux.tar.gz`, `README.txt` |
 
-Install: Brick — copy `trimui/` and the archive to the card root, boot.
+Proposed Brick install: preserve `System/starts/retroflux.sh`'s relative path
+and place the archive at the card root. Subsequent updates use only the archive.
 RG35XX Plus — copy `dmenu.bin` to TF1 root and the archive to TF2 root, boot.
 First install is silent (stock logo) because shui arrives inside the archive.
 
@@ -221,7 +227,7 @@ generated boot scripts, cross-build cache and archives are not tracked.
 - `tests/run-boot.sh`: only run the composed scripts inside Bubblewrap. Each
   fixture has private firmware, mount points and recording stubs. Exercise
   installation, update and rollback, missing firmware, stock fallback, hooks,
-  app exit, the Brick shim and the Anbernic card policy. Never run device code
+  app exit, Brick input readiness and the Anbernic card policy. Never run device code
   directly on a development host.
 - Run the boot matrix twice: host tools and BusyBox `sh`, `strings`, `tar`
   and `gzip`. Other tools may be native or stubs. Exercise `tools/discover.sh`
@@ -256,7 +262,7 @@ generated boot scripts, cross-build cache and archives are not tracked.
 2. **Brick on hardware**: verify the minimal stock handoff and
    package against `../retroflux/target/brick`. Exit on a
    stock Brick: fresh install boots Retroflux; archive update shows progress and
-   works; Quit powers off; deleting `.retroflux/tg5040/` boots stock; logs on card.
+   works; Quit powers off; removing our startup hook boots stock; logs on card.
 3. **RG35XX Plus**: after the frontend port — `rg35xxplus/platform.sh`, shui
    input table, packaging on a Plus with TF1+TF2 and TF1-only.
 
@@ -268,14 +274,8 @@ behavior only after measuring the stock firmware.
 - Both: run `tools/discover.sh` manually on stock firmware first. Verify model
   tokens, command availability (`mktemp`, `cmp`, `strings`, `tar`, `poweroff`),
   mount execution flags, stock daemons and input/display/audio interfaces.
-- Brick: stock runs `trimui/app/MainUI`; `/usr/trimui/bin` writable then; stock
-  busybox `tar` handles gzip; `poweroff` vs LessUI's AXP register sequence; is a
-  reboot after a fresh install still needed once the runner starts the frontend
-  directly (LessUI rebooted; we expect not).
-- Brick: are `trimui_inputd` / `hardwareservice` needed for SDL input and rumble?
-  Observe what stock starts; don't launch duplicates.
-- Brick: shui's SDL/GLES init from the shim path (the app's display path on
-  real hardware is itself not yet verified — shui shares that risk, nothing extra).
+- Brick: see [the stock firmware audit](docs/brick.md) for evidence and
+  remaining cold boot, controller, graphics, audio, power and recovery checks.
 - rg35xxplus: stock init execs `dmenu.bin`; `tar` with gzip; TF2 exfat fallback.
 - Both: `tar.gz` size is fine once cores are included (7z would bring back a
   bundled binary — last resort).
@@ -287,6 +287,6 @@ behavior only after measuring the stock firmware.
 | shui lives | here, `shui/` crate, path dep on `../retroflux/crates/retroflux-ui` | git dep at a pinned rev (how the emulator ports pin the SDK) for releases |
 | Window/GLES setup | ~100 lines in shui | promote the app's `display.rs` to a retroflux crate and share |
 | First install | silent; shui arrives in the archive | extract shui first so it can show progress |
-| Family ids | `tg5040`, `rg35xxplus` (SoC; handoff/toolchain/storage key on it); `DEVICES` is the product promise | `brick/` — cosmetic rename |
+| Family ids | `tg5040`, `rg35xxplus` (handoff/toolchain/storage keys); model checks are separate | `brick/` — cosmetic rename |
 | No payload | fall through to stock (recovery) | power off |
 | Name | Retroflux Embedded — local repository initialized; rename when ready | keep `retroflux-bootstrap` |

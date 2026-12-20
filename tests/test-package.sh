@@ -36,22 +36,22 @@ import zipfile
 
 root, work, family, card = sys.argv[1:]
 boot = (Path(work) / 'composed' / f'boot-{family}.sh').read_bytes()
-handoff = 'trimui/app/MainUI' if family == 'tg5040' else 'dmenu.bin'
+handoff = 'System/starts/retroflux.sh' if family == 'tg5040' else 'dmenu.bin'
 expected = {
     'PLATFORM': (family + '\n').encode(), 'VERSION': b'1.2.3-test\n',
     'boot.sh': boot, 'launch.sh': (Path(root) / 'payload/launch.sh').read_bytes(),
     'shui': b'stub shui\n', 'lib/plugins/test.so': b'stub library\n',
     'retroflux-brick': (Path(work) / 'brick build/retroflux-brick').read_bytes(),
 }
-if family == 'rg35xxplus':
-    expected['dmenu.bin'] = boot
+expected[Path(handoff).name] = boot
 release = Path(os.environ['DIST_DIR']) / f'retroflux-1.2.3-test-{family}.zip'
 with zipfile.ZipFile(release) as z:
     assert sorted(z.namelist()) == sorted([handoff, 'Retroflux.tar.gz', 'README.txt'])
     assert not any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist())
     assert z.getinfo(handoff).external_attr >> 16 & 0o111
     assert z.read(handoff) == boot
-    assert b'Retroflux.tar.gz' in z.read('README.txt')
+    instructions = z.read('README.txt')
+    assert b'Retroflux.tar.gz' in instructions and handoff.encode() in instructions
     with tarfile.open(fileobj=io.BytesIO(z.read('Retroflux.tar.gz')), mode='r:gz') as tar:
         assert sorted(tar.getnames()) == sorted([*expected, 'lib', 'lib/plugins'])
         for item in tar:
@@ -95,16 +95,16 @@ ln -s "$SHUI" "$work/linked-shui"
 refuse env SHUI="$work/linked-shui" sh "$package" tg5040 "$payload"
 refuse env VERSION=../bad sh "$package" tg5040 "$payload"
 mkdir "$work/outside" "$work/unsafe"
-ln -s "$work/outside" "$work/unsafe/trimui"
+ln -s "$work/outside" "$work/unsafe/System"
 refuse sh "$deploy" tg5040 --path "$work/unsafe" "$payload"
 [ ! -e "$work/unsafe/.retroflux" ]
-[ ! -e "$work/outside/app" ]
-refuse sh "$deploy" tg5040 --path "$work/unsafe/trimui" "$payload"
+[ ! -e "$work/outside/starts" ]
+refuse sh "$deploy" tg5040 --path "$work/unsafe/System" "$payload"
 echo keep >"$work/outside/file"
 ln -s "$work/outside/file" "$work/unsafe/dmenu.bin"
 refuse sh "$deploy" rg35xxplus --path "$work/unsafe" "$payload"
 [ "$(cat "$work/outside/file")" = keep ]
-refuse env DIST_DIR="$work/unsafe/trimui" sh "$package" tg5040 "$payload"
+refuse env DIST_DIR="$work/unsafe/System" sh "$package" tg5040 "$payload"
 mv "$payload/retroflux-brick" "$work/frontend"
 refuse sh "$package" tg5040 "$payload"
 ln -s "$work/frontend" "$payload/retroflux-brick"

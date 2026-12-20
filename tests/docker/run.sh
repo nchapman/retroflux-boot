@@ -7,7 +7,7 @@ export RETROFLUX_SYSTEM=/mnt/SDCARD/.retroflux/tg5040 RETROFLUX_READY=/tmp/ready
 cd "$RETROFLUX_STORAGE"
 cat >/tmp/release.zip
 unzip -q /tmp/release.zip
-[ -s trimui/app/MainUI ]
+[ -s System/starts/retroflux.sh ] && [ ! -e trimui ] || exit 1
 mkdir -p "$RETROFLUX_SYSTEM" Roms
 tar -xzf Retroflux.tar.gz -C "$RETROFLUX_SYSTEM"
 [ "$(cat "$RETROFLUX_SYSTEM/PLATFORM")" = tg5040 ]
@@ -22,7 +22,7 @@ for program in shui retroflux-brick; do
 	cat >"$file" <<'SH'
 #!/bin/sh
 exec qemu-aarch64 -cpu cortex-a53 -L /sdk \
-	-E LD_LIBRARY_PATH=/lib64:/usr/lib64:/usr/lib -E LD_BIND_NOW=1 \
+	-E LD_LIBRARY_PATH="$RETROFLUX_SYSTEM/lib:/usr/trimui/lib:/lib:/usr/lib" -E LD_BIND_NOW=1 \
 	-E ALSA_CONFIG_PATH=/dev/null "$0.arm64" "$@"
 SH
 	chmod +x "$file"

@@ -7,23 +7,10 @@ UPDATE_ARCHIVE=Retroflux.tar.gz
 TF1=/mnt/mmc
 STORAGE=/mnt/sdcard
 VENDOR_UI=/mnt/vendor/bin/dmenu.bin
-STOCK_ENTRY=$VENDOR_UI
+HANDOFF_FILE=dmenu.bin
+HANDOFF_ROOT=$TF1
 
-# Packaging facts, read by tools/package.sh.
-# shellcheck disable=SC2034
-{
-	DEVICES=rg35xxplus
-	HANDOFF_FILE=dmenu.bin
-	HANDOFF_IN_ARCHIVE=dmenu.bin
-}
-
-handoff() {
-	# A write failure leaves the existing TF1 launcher intact; retry next boot.
-	if ! cmp -s "$SYSTEM/dmenu.bin" "$TF1/dmenu.bin"; then
-		cp "$SYSTEM/dmenu.bin" "$TF1/dmenu.bin.new" && mv "$TF1/dmenu.bin.new" "$TF1/dmenu.bin" || return 1
-		log 'updated dmenu.bin on TF1'
-	fi
-}
+resume_stock() { exec "$VENDOR_UI" "$@"; }
 
 setup_storage() {
 	# An installation (including an interrupted swap) on TF1 takes priority.
@@ -44,4 +31,4 @@ detect_device() {
 	strings "$VENDOR_UI" | grep -qx 'RG35xxPlus' && echo rg35xxplus
 }
 
-platform_env() { :; }
+prepare_session() { :; }

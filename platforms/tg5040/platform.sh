@@ -1,58 +1,16 @@
 # shellcheck shell=sh
-# TrimUI Brick, Allwinner A133P. Stock runs trimui/app/MainUI on the card.
+# TrimUI Brick, firmware 1.1.1. See docs/brick.md for boot order and input.
 PLATFORM=tg5040
 SYSTEM_DIR=.retroflux/tg5040
 ENTRY=launch.sh
 UPDATE_ARCHIVE=Retroflux.tar.gz
 STORAGE=/mnt/SDCARD
 VENDOR_UI=/usr/trimui/bin/MainUI
-SHIM=/usr/trimui/bin/runtrimui.sh
-STOCK_ENTRY=/usr/trimui/bin/runtrimui-original.sh
-if [ ! -f "$STOCK_ENTRY" ]; then STOCK_ENTRY=$SHIM; fi
+HANDOFF_FILE=System/starts/retroflux.sh
+HANDOFF_ROOT=$STORAGE
 
-# Packaging facts, read by tools/package.sh.
-# shellcheck disable=SC2034
-{
-	DEVICES=brick
-	HANDOFF_FILE=trimui/app/MainUI
-	HANDOFF_IN_ARCHIVE=''
-}
-
-write_shim() {
-	cat <<'EOF'
-#!/bin/sh
-# Retroflux: stock mounts the card late.
-n=0
-while ! grep -q ' /mnt/SDCARD ' /proc/mounts && [ "$n" -lt 40 ]; do
-	sleep 0.25
-	n=$((n + 1))
-done
-system=/mnt/SDCARD/.retroflux/tg5040
-if [ -x "$system/boot.sh" ]; then
-	exec "$system/boot.sh" "$@"
-fi
-# A power loss between update renames can leave only the backup.
-if [ ! -e "$system" ] && [ -x "$system.prev/boot.sh" ]; then
-	exec "$system.prev/boot.sh" "$@"
-fi
-exec /usr/trimui/bin/runtrimui-original.sh "$@"
-EOF
-}
-
-handoff() {
-	# Never remove the stock entry while preparing its replacement. Stage both
-	# writes beside their destinations so a failed copy leaves a working boot.
-	if ! write_shim | cmp -s - "$SHIM"; then
-		if [ "$STOCK_ENTRY" = "$SHIM" ]; then
-			cp "$SHIM" "$SHIM.backup" && mv "$SHIM.backup" /usr/trimui/bin/runtrimui-original.sh || return 1
-		fi
-		write_shim >"$SHIM.new" && chmod +x "$SHIM.new" && mv "$SHIM.new" "$SHIM" || return 1
-		log 'installed shim'
-	fi
-	# A card can contain other TrimUI apps. Only consume our own installer.
-	installer=$STORAGE/$HANDOFF_FILE
-	if cmp -s "$installer" "$0"; then rm -f "$installer"; fi
-}
+# The vendor launcher is our synchronous parent, not a program to restart.
+resume_stock() { exit 0; }
 
 setup_storage() {
 	grep -q " $STORAGE " /proc/mounts
@@ -62,7 +20,33 @@ detect_device() {
 	strings "$VENDOR_UI" | grep -qx 'Trimui Brick' && echo brick
 }
 
-platform_env() {
-	PATH="$PATH:/usr/trimui/bin"
+controller_ready() {
+	for event in /sys/class/input/event*; do
+		[ -e "/dev/input/${event##*/}" ] || continue
+		grep -qx 'TRIMUI Player1' "$event/device/name" 2>/dev/null && return 0
+	done
+	return 1
+}
+
+prepare_session() {
 	LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/usr/trimui/lib"
+	controller_ready && return 0
+
+	# The stock hook runs before the vendor creates its uinput controller.
+	# Use the firmware binary and working directory, never payload libraries.
+	command -v pidof >/dev/null || return 1
+	if ! pidof trimui_inputd >/dev/null; then
+		[ -x /usr/trimui/bin/trimui_inputd ] || return 1
+		mkdir -p /tmp/trimui_inputd || return 1
+		(cd /usr/trimui/bin && exec ./trimui_inputd) </dev/null >/dev/null 2>&1 &
+	fi
+
+	# SDL enumerates controllers once at startup. Wait for the device, not a PID.
+	attempt=0
+	while [ "$attempt" -lt 6 ]; do
+		sleep 0.5 || return 1
+		controller_ready && return 0
+		attempt=$((attempt + 1))
+	done
+	return 1
 }

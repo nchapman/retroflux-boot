@@ -4,6 +4,8 @@ The boot and update tools around [Retroflux](https://github.com/nchapman/retrofl
 
 **Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-brick` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
+The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
+
 ## Development
 
 Use Linux with [mise](https://mise.jdx.dev/) (CI uses 2026.12.12), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces. Keep a `retroflux` checkout next to this directory: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a compatible revision.
@@ -27,7 +29,7 @@ mise run check
 
 To focus on one family, run `mise run boot:test -- tg5040` with host tools or `mise run boot:busybox -- rg35xxplus` with BusyBox. Set `BUSYBOX=/path/to/busybox` if it's not on PATH or at `/usr/lib/initcpio/busybox`.
 
-**Never run generated boot scripts directly on a host.** They can mount cards, replace firmware launchers and request poweroff. The test harness runs them only in a private Bubblewrap namespace with fake firmware and stubbed commands. If the sandbox is unavailable, the tests fail rather than running on the host. Don't use `sudo` to work around a failure.
+**Never run generated boot scripts directly on a host.** They can mount cards, change startup files and request poweroff. The test harness runs them only in a private Bubblewrap namespace with fake firmware and stubbed commands. If the sandbox is unavailable, the tests fail rather than running on the host. Don't use `sudo` to work around a failure.
 
 ## Test a Brick release in Docker
 
@@ -40,7 +42,7 @@ mise run docker:test
 
 The first build may download the pinned SDK. With the toolchain cached the test works offline. It builds shui, packages a real ZIP and streams it into a disposable container. BusyBox unpacks it on a temporary card. QEMU runs the ARM64 programs as a Cortex-A53 with the Brick SDK loader, glibc, SDL2 and ALSA libraries. The test checks progress and child status, extraction without video, frontend smoke and the packaged `launch.sh` invocation of `retroflux-brick --device`. A forced video failure must **not** signal readiness.
 
-The image starts from scratch with native BusyBox and QEMU, not a firmware dump or ARM kernel. The non-root container has no network, host mounts, added devices or capabilities. No binfmt registration is needed. Boot and discovery stay in Bubblewrap with fake firmware; Docker never runs `MainUI` or `dmenu.bin`. Neither test proves physical input, graphics, card durability or shutdown.
+The image starts from scratch with native BusyBox and QEMU, not a firmware dump or ARM kernel. The non-root container has no network, host mounts, added devices or capabilities. No binfmt registration is needed. Boot and discovery stay in Bubblewrap with fake firmware; Docker never runs the card startup hook or `dmenu.bin`. Neither test proves physical input, graphics, card durability or shutdown.
 
 ## Try shui
 

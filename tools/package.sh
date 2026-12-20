@@ -26,7 +26,7 @@ fi
 # Read only the packaging facts; never call a platform hook.
 # shellcheck disable=SC1090
 . "$facts"
-export PLATFORM SYSTEM_DIR ENTRY UPDATE_ARCHIVE HANDOFF_FILE HANDOFF_IN_ARCHIVE
+export PLATFORM SYSTEM_DIR ENTRY UPDATE_ARCHIVE HANDOFF_FILE
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -45,7 +45,7 @@ root, work, payload = map(Path, sys.argv[1:4])
 stage = sys.argv[4]
 family = os.environ['PLATFORM']
 handoff = os.environ['HANDOFF_FILE']
-extra = os.environ['HANDOFF_IN_ARCHIVE']
+entry_name = Path(handoff).name
 archive = os.environ['UPDATE_ARCHIVE']
 version = os.getenv('VERSION', 'dev')
 if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', version):
@@ -85,8 +85,7 @@ boot = work / f'boot-{family}.sh'
 (card / handoff).parent.mkdir(parents=True, exist_ok=True)
 copy_file(boot, card / handoff, 0o755)
 copy_file(boot, system / 'boot.sh', 0o755)
-if extra:
-    copy_file(boot, system / extra, 0o755)
+copy_file(boot, system / entry_name, 0o755)
 copy_file(root / 'payload/launch.sh', system / os.environ['ENTRY'], 0o755)
 copy_file(Path(os.getenv('SHUI', root / 'dist/shui')), system / 'shui', 0o755)
 copy_file(payload / 'retroflux-brick', system / 'retroflux-brick', 0o755)
@@ -101,10 +100,14 @@ with tarfile.open(work / archive, 'w:gz') as tar:
     for item in sorted(system.iterdir()):
         tar.add(item, arcname=item.name)
 
-if extra:
+if family == 'rg35xxplus':
     instructions = f'Copy {handoff} to the TF1 root and {archive} to the TF2 root.'
 else:
-    instructions = f'Copy {handoff.split("/")[0]}/ and {archive} to the card root.'
+    instructions = (
+        f'Experimental: stock TrimUI Brick firmware 1.1.1. Copy {handoff} to the same path on the card '
+        f'and {archive} to the card root. Keep other startup scripts intact.\n'
+        f'For updates copy only {archive}. Remove {handoff} to disable Retroflux.'
+    )
 readme = f'Retroflux {version} ({family})\n{instructions}\nBoot the device. The first install is silent.\n'
 readme += '\n' + (root / 'LICENSE').read_text()
 readme += '\nInter Tight\n' + (root.parent / 'retroflux/crates/retroflux-ui/fonts/OFL.txt').read_text()

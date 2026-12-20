@@ -49,8 +49,12 @@ for tool in "$busybox" "$qemu"; do
 done
 (
 	cd "$sysroot"
-	cp -L --parents lib/ld-linux-aarch64.so.1 usr/lib/libSDL2-2.0.so.0 usr/lib/libasound.so.2 \
-		usr/lib64/libgcc_s.so.1 lib64/libdl.so.2 lib64/libpthread.so.0 lib64/libm.so.6 lib64/libc.so.6 "$fs/sdk"
+	# Match stock 1.1.1's paths using SDK libraries, not a firmware dump.
+	mkdir -p "$fs/sdk/lib" "$fs/sdk/usr/lib" "$fs/sdk/usr/trimui/lib"
+	cp -L lib/ld-linux-aarch64.so.1 usr/lib64/libgcc_s.so.1 lib64/libdl.so.2 \
+		lib64/libpthread.so.0 lib64/libm.so.6 lib64/libc.so.6 "$fs/sdk/lib/"
+	cp -L usr/lib/libSDL2-2.0.so.0 "$fs/sdk/usr/trimui/lib/"
+	cp -L usr/lib/libasound.so.2 "$fs/sdk/usr/lib/"
 )
 
 # Keep the private zip outside the build context and send it only to the container.

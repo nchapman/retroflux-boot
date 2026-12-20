@@ -50,7 +50,18 @@ echo "mount $*" >>/record/calls
 [ -f /record/fail-"$2" ] && exit 1
 : >/record/mounted
 EOF
-for cmd in umount sync killall rfkill hardwareservice trimui_inputd; do
+cat >"$bin/pidof" <<'EOF'
+#!/bin/sh
+[ "$1" = trimui_inputd ] && [ -f /record/inputd-running ]
+EOF
+cat >"$work/trimui_inputd" <<'EOF'
+#!/bin/sh
+[ "$PWD" = /usr/trimui/bin ] && [ -d /tmp/trimui_inputd ] || exit 1
+echo trimui_inputd >>/record/calls
+: >/dev/input/event7
+EOF
+cp -L "$(type -P sleep)" "$bin/nap"
+for cmd in umount sync killall rfkill keymon hardwareservice; do
 	printf '#!/bin/sh\necho "%s $*" >>/record/calls\n' "$cmd" >"$bin/$cmd"
 done
 # A real poweroff ends the boot process. Terminate ONLY the parent in the
@@ -67,6 +78,7 @@ cat >"$bin/sleep" <<'EOF'
 #!/bin/sh
 echo "sleep $*" >>/record/calls
 if [ "$1" = 3600 ]; then exec /bin/stop-test; fi
+exec /bin/nap "$@"
 EOF
 cat >"$bin/stop-test" <<'EOF'
 #!/bin/sh
@@ -84,6 +96,9 @@ done
 EOF
 cat >"$work/retroflux-brick" <<'EOF'
 #!/bin/sh
+if [ "$RETROFLUX_DEVICE" = brick ]; then
+	[ "$LD_LIBRARY_PATH" = "$RETROFLUX_SYSTEM/lib:/usr/trimui/lib" ] || exit 1
+fi
 version=$(cat "$RETROFLUX_SYSTEM/VERSION")
 echo "frontend $* device=$RETROFLUX_DEVICE version=$version sd=$RETROFLUX_STORAGE" >>/record/calls
 if [ -n "${RETROFLUX_READY:-}" ]; then
@@ -98,7 +113,7 @@ fi
 exit 3
 EOF
 printf '#!/bin/sh\necho "stock $*" >>/record/calls\nexit 0\nRG35xxPlus\n' >"$work/stock"
-chmod +x "$bin"/* "$work/shui" "$work/retroflux-brick" "$work/stock"
+chmod +x "$bin"/* "$work/trimui_inputd" "$work/shui" "$work/retroflux-brick" "$work/stock"
 
 fail() {
 	echo "FAIL: $family / $scenario: $*" >&2
@@ -118,7 +133,7 @@ fresh() {
 	scenario=$1
 	entry=/boot-under-test
 	fixture=$(mktemp -d "$work/device.XXXXXX")
-	mkdir -p "$fixture"/{mnt/mmc,mnt/sdcard,mnt/SDCARD,proc,trimui/bin,record}
+	mkdir -p "$fixture"/{mnt/mmc,mnt/sdcard,mnt/SDCARD,proc,sys,input,trimui/bin,record}
 	calls=$fixture/record/calls
 	: >"$calls"
 	: >"$fixture/record/stderr"
@@ -126,7 +141,15 @@ fresh() {
 		sd=/mnt/SDCARD
 		vendor=$fixture/trimui/bin/MainUI
 		printf '\177ELF\0Trimui Brick\0' >"$vendor"
+		# Firmware calls this file synchronously. Re-execing runtrimui.sh
+		# instead of exiting back to it would recurse on a real Brick.
+		entry=$sd/System/starts/retroflux.sh
+		mkdir -p "$fixture${entry%/*}" "$fixture/sys/class/input/event7/device"
+		cp "$work/dist/boot-$family.sh" "$fixture$entry"
 		cp "$work/stock" "$fixture/trimui/bin/runtrimui.sh"
+		cp "$work/trimui_inputd" "$fixture/trimui/bin/"
+		echo 'TRIMUI Player1' >"$fixture/sys/class/input/event7/device/name"
+		touch "$fixture/input/event7"
 		echo "/dev/mmcblk0p1 $sd vfat rw 0 0" >"$fixture/proc/mounts"
 	else
 		sd=/mnt/sdcard
@@ -148,9 +171,10 @@ boot() {
 		--ro-bind /usr/lib /usr/lib --ro-bind /lib /lib --ro-bind-try /lib64 /lib64
 		--ro-bind "$bin" /bin --setenv PATH /bin
 		--ro-bind "$work/dist/boot-$family.sh" /boot-under-test
-		--dir /sys --dir /tmp --dev-bind /dev/null /dev/null
+		--ro-bind "$fixture/sys" /sys --dir /tmp --dev-bind /dev/null /dev/null
+		--bind "$fixture/input" /dev/input
 		--ro-bind "$fixture/proc" /proc --bind "$fixture/record" /record
-		--bind "$fixture/mnt" /mnt --bind "$fixture/trimui" /usr/trimui
+		--bind "$fixture/mnt" /mnt --ro-bind "$fixture/trimui" /usr/trimui
 	)
 	: >"$calls"
 	local rc=0
@@ -169,7 +193,11 @@ run_boot() {
 payload() {
 	mkdir -p "$1"
 	cp "$work/dist/boot-$family.sh" "$1/boot.sh"
-	if [[ $family == rg35xxplus ]]; then cp "$1/boot.sh" "$1/dmenu.bin"; fi
+	if [[ $family == rg35xxplus ]]; then
+		cp "$1/boot.sh" "$1/dmenu.bin"
+	else
+		cp "$1/boot.sh" "$1/retroflux.sh"
+	fi
 	cp "$work/shui" "$work/retroflux-brick" payload/launch.sh "$1/"
 	echo "$family" >"$1/PLATFORM"
 	echo "$2" >"$1/VERSION"
@@ -179,9 +207,22 @@ archive() {
 	payload "$stage" new
 	case ${2:-} in
 	wrong) echo other >"$stage/PLATFORM" ;;
+	legacy) rm "$stage/retroflux.sh" ;;
+	mismatched) echo '# not boot.sh' >>"$stage/retroflux.sh" ;;
+	nonexecutable) chmod -x "$stage/retroflux.sh" ;;
 	incomplete) rm "$stage/retroflux-brick" ;;
 	esac
 	tar -czf "$1/Retroflux.tar.gz" -C "$stage" .
+}
+
+expect_stock() {
+	if [[ $family == tg5040 ]]; then
+		absent stock
+	else
+		called "stock $1"
+	fi
+	absent frontend
+	absent poweroff
 }
 
 common() {
@@ -200,14 +241,13 @@ common() {
 	fi
 	archive "$card"
 	run_boot unsupported
-	called 'stock unsupported'
+	expect_stock unsupported
 	[[ -f $card/Retroflux.tar.gz ]] || fail 'consumed update on unsupported hardware'
 
 	fresh 'empty card'
 	run_boot stock-arg
-	called 'stock stock-arg'
-	absent poweroff
-	absent frontend
+	expect_stock stock-arg
+	absent trimui_inputd
 
 	fresh 'install, then normal boot'
 	archive "$card"
@@ -338,31 +378,101 @@ common() {
 }
 
 brick_tests() {
-	fresh 'failed shim write keeps stock intact'
-	mkdir "$fixture/trimui/bin/runtrimui.sh.new"
-	archive "$card"
+	fresh 'stock startup hook with no system'
+	rm "$fixture/input/event7"
 	run_boot
-	cmp "$fixture/trimui/bin/runtrimui.sh" "$work/stock" || fail 'lost launcher after failed write'
+	expect_stock
+	absent trimui_inputd
+	[[ ! -e $card/.userdata ]] || fail 'empty hook created card data'
 
-	fresh 'install shim once without removing other apps'
-	mkdir -p "$card/trimui/app"
-	cp "$work/dist/boot-$family.sh" "$card/trimui/app/MainUI"
-	touch "$card/trimui/app/other"
+	fresh 'controller not initialized at the early hook'
+	rm "$fixture/input/event7"
 	archive "$card"
 	run_boot
-	[[ ! -e $card/trimui/app/MainUI && -e $card/trimui/app/other ]] || fail 'incorrect installer cleanup'
-	local dir=$fixture/trimui/bin
-	grep -q retroflux "$dir/runtrimui.sh" || fail 'shim missing'
-	cmp "$dir/runtrimui-original.sh" "$work/stock" || fail 'lost stock launcher'
-	entry=/usr/trimui/bin/runtrimui.sh
+	before trimui_inputd frontend
+	[[ $(grep -c '^trimui_inputd$' "$calls") == 1 ]] || fail 'duplicate input daemon'
+	absent hardwareservice
+	absent keymon
+	absent stock
+
+	fresh 'daemon already running without a usable controller'
+	touch "$fixture/record/inputd-running"
+	echo 'Other joystick' >"$fixture/sys/class/input/event7/device/name"
+	archive "$card"
+	run_boot
+	expect_stock
+	absent trimui_inputd
+	[[ -f $card/Retroflux.tar.gz && ! -d $system ]] || fail 'update activated without input'
+
+	fresh 'missing vendor input daemon'
+	rm "$fixture/input/event7" "$fixture/trimui/bin/trimui_inputd"
+	payload "$system" old
+	run_boot
+	expect_stock
+
+	local kind
+	for kind in legacy mismatched nonexecutable; do
+		fresh "$kind archive cannot replace the startup hook"
+		payload "$system" old
+		archive "$card" "$kind"
+		run_boot
+		called 'Archive is incomplete'
+		called 'version=old'
+		absent trial
+		[[ ! -e $card/Retroflux.tar.gz ]] || fail 'kept incompatible archive'
+		cmp "$fixture$entry" "$work/dist/boot-$family.sh" || fail 'replaced card hook'
+	done
+
+	fresh 'legacy rollback cannot promote a firmware installer'
+	payload "$system.prev" old
+	rm "$system.prev/retroflux.sh"
+	echo '# old installer' >>"$system.prev/boot.sh"
+	payload "$system" pending
+	touch "$fixture/record/fail-startup"
+	run_boot
+	cmp "$fixture$entry" "$work/dist/boot-$family.sh" || fail 'promoted legacy boot script'
+
+	fresh 'rollback cannot promote a mismatched hook'
+	payload "$system.prev" old
+	echo '# stale hook' >>"$system.prev/retroflux.sh"
+	payload "$system" pending
+	touch "$fixture/record/fail-startup"
+	run_boot
+	cmp "$fixture$entry" "$work/dist/boot-$family.sh" || fail 'promoted stale hook'
+
+	fresh 'failed hook replacement leaves active script intact'
+	echo '# earlier release' >>"$fixture$entry"
+	cp "$fixture$entry" "$fixture/original"
+	mkdir "$fixture$entry.new"
+	archive "$card"
+	run_boot
+	called 'version=new'
+	cmp "$fixture$entry" "$fixture/original" || fail 'damaged hook on failed rename'
+	[[ ! -e $fixture$entry.new/retroflux.sh ]] || fail 'copied into unrelated directory'
+
+	fresh 'handoff staging must not follow a link'
+	payload "$system" old
+	echo '# earlier release' >>"$fixture$entry"
+	echo keep >"$card/other"
+	ln -s "$sd/other" "$fixture$entry.new"
+	run_boot
+	called 'version=old'
+	[[ $(cat "$card/other") == keep && ! -L $fixture$entry ]] || fail 'followed staging link'
+
+	fresh 'card-only handoff update and interrupted swap'
+	echo '# earlier release' >>"$fixture$entry"
+	touch "$card/System/starts/other.sh"
+	archive "$card"
+	run_boot
+	cmp "$fixture$entry" "$system/boot.sh" || fail 'card hook not refreshed'
+	[[ -f $card/System/starts/other.sh && ! -e $card/trimui ]] || fail 'changed other app files'
 	mv "$system" "$system.prev"
 	run_boot
 	called 'version=new'
 	[[ -x $system/boot.sh ]] || fail 'interrupted update not recovered'
-	if grep -q 'installed shim' "$fixture/record/stderr"; then fail 'shim rewritten'; fi
 	mv "$system" "$fixture/removed"
-	run_boot stock-arg
-	called 'stock stock-arg'
+	run_boot
+	expect_stock
 }
 
 anbernic_tests() {

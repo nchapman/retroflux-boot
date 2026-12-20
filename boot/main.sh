@@ -9,12 +9,15 @@ main() {
 		exit 1
 	fi
 	run_from_ram "$@"
-	RETROFLUX_DEVICE=$(detect_device) || exec "$STOCK_ENTRY" "$@"
-	setup_storage || exec "$STOCK_ENTRY" "$@"
+	RETROFLUX_DEVICE=$(detect_device) || resume_stock "$@"
+	setup_storage || resume_stock "$@"
 	SYSTEM=$STORAGE/$SYSTEM_DIR
 	PREV=$SYSTEM.prev
 	STAGE=$SYSTEM.stage
 	ARCHIVE=$STORAGE/$UPDATE_ARCHIVE
+	if [ ! -x "$SYSTEM/$ENTRY" ] && [ ! -d "$PREV" ] && [ ! -f "$ARCHIVE" ]; then
+		resume_stock "$@"
+	fi
 	USERDATA_PATH=$STORAGE/.userdata/$PLATFORM
 	LOGS_PATH=$USERDATA_PATH/logs
 	log_init
@@ -23,14 +26,17 @@ main() {
 	# A previous version without a current one means a rename was interrupted.
 	# Both together mean a trial is pending. Never overwrite its backup.
 	if [ ! -e "$SYSTEM" ] && [ -d "$PREV" ]; then
-		mv "$PREV" "$SYSTEM" || exec "$STOCK_ENTRY" "$@"
+		mv "$PREV" "$SYSTEM" || resume_stock "$@"
 	fi
-	platform_env
+	if ! prepare_session; then
+		log 'session prerequisites unavailable; returning to stock'
+		resume_stock "$@"
+	fi
 	export LD_LIBRARY_PATH="$SYSTEM/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 	if [ -f "$ARCHIVE" ] && [ ! -e "$PREV" ]; then apply_update; fi
 	if [ ! -x "$SYSTEM/$ENTRY" ] && [ ! -d "$PREV" ]; then
 		log "no payload in $SYSTEM; starting stock"
-		exec "$STOCK_ENTRY" "$@"
+		resume_stock "$@"
 	fi
 
 	# Keep the known-good handoff during a trial. Install it immediately on

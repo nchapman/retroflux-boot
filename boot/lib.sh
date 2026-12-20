@@ -38,6 +38,26 @@ run_from_ram() {
 	exec sh "$ram/boot.sh" "$@"
 }
 
+# Require an explicit copy for this entry point. Older Brick boot.sh files
+# installed a firmware shim and must never become System/starts hooks.
+valid_handoff() {
+	[ -x "$1/${HANDOFF_FILE##*/}" ] && cmp -s "$1/boot.sh" "$1/${HANDOFF_FILE##*/}"
+}
+
+handoff() {
+	source_file=$SYSTEM/${HANDOFF_FILE##*/}
+	destination=$HANDOFF_ROOT/$HANDOFF_FILE
+	valid_handoff "$SYSTEM" || return 1
+	cmp -s "$source_file" "$destination" && return 0
+	# A failed copy leaves the current hook intact. The temporary suffix
+	# also keeps unfinished copies out of TrimUI's *.sh glob.
+	[ ! -d "$destination" ] && [ ! -L "$destination.new" ] || return 1
+	# Unlink a partial copy before retrying so cp creates a fresh executable.
+	rm -f "$destination.new" && cp "$source_file" "$destination.new" &&
+		mv "$destination.new" "$destination" || return 1
+	log "updated $destination"
+}
+
 # No shui before the first install. During an update the old copy wraps tar
 # and propagates its exit status.
 with_progress() {
@@ -86,7 +106,7 @@ complete_payload() {
 		[ -f "$STAGE/$file" ] && [ -x "$STAGE/$file" ] || return 1
 	done
 	[ -s "$STAGE/VERSION" ] || return 1
-	[ -z "$HANDOFF_IN_ARCHIVE" ] || cmp -s "$STAGE/boot.sh" "$STAGE/$HANDOFF_IN_ARCHIVE"
+	valid_handoff "$STAGE"
 }
 
 apply_update() {

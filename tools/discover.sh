@@ -21,6 +21,8 @@ presence() {
 
 printf '[system]\n'
 field /proc/sys/kernel/osrelease kernel
+field /etc/openwrt_version OpenWrt
+field /etc/version firmware
 dt=/proc/device-tree
 [ -d "$dt" ] || dt=/sys/firmware/devicetree/base
 for key in model compatible; do
@@ -57,8 +59,12 @@ if [ -d /usr/trimui/bin ]; then
 		printf '/usr/trimui/bin: not writable\n'
 	fi
 fi
-for file in /usr/trimui/bin/runtrimui.sh /usr/trimui/bin/runtrimui-original.sh \
-	/mnt/SDCARD/trimui/app/MainUI /mnt/mmc/dmenu.bin; do
+if [ -r /usr/trimui/bin/runtrimui.sh ] && available grep &&
+	grep -qF '/mnt/SDCARD/System/starts' /usr/trimui/bin/runtrimui.sh; then
+	printf 'runtrimui.sh references System/starts\n'
+fi
+for file in /usr/trimui/bin/runtrimui.sh /usr/trimui/bin/trimui_inputd \
+	/mnt/SDCARD/System/starts/retroflux.sh /mnt/SDCARD/trimui/app/MainUI /mnt/mmc/dmenu.bin; do
 	presence "$file"
 done
 for ui in /usr/trimui/bin/MainUI /mnt/vendor/bin/dmenu.bin; do
@@ -71,7 +77,7 @@ done
 
 printf '\n[commands]\n'
 for cmd in busybox sh cat cmp cp mv chmod mkdir mktemp rm mountpoint mount \
-	date sleep grep head tr tar gzip strings sync poweroff tinymix trimui_inputd hardwareservice; do
+	date sleep pidof grep head tr tar gzip strings sync poweroff tinymix trimui_inputd hardwareservice; do
 	if available "$cmd"; then
 		printf '%s: yes\n' "$cmd"
 	else
@@ -90,11 +96,11 @@ for cpu in "$base"/cpufreq/policy* "$base"/cpu0/cpufreq; do
 done
 
 printf '\n[input, audio and display]\n'
-for node in /dev/input/event* /dev/input/js* /dev/snd/* /dev/fb* /dev/dri/* /dev/mali* /dev/disp; do
+for node in /dev/uinput /dev/input/event* /dev/input/js* /dev/snd/* /dev/fb* /dev/dri/* /dev/mali* /dev/disp; do
 	[ -e "$node" ] && printf '%s\n' "$node"
 done
 for attr in /sys/class/input/event*/device/name /sys/class/sound/card*/id /sys/class/graphics/fb*/name /sys/class/graphics/fb*/virtual_size \
-	/sys/class/graphics/fb*/bits_per_pixel /sys/class/drm/card*-*/status /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness; do
+	/sys/class/graphics/fb*/modes /sys/class/graphics/fb*/bits_per_pixel /sys/class/drm/card*-*/status /sys/class/backlight/*/brightness /sys/class/backlight/*/max_brightness; do
 	field "$attr"
 done
 

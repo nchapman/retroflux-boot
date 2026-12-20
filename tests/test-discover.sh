@@ -6,7 +6,7 @@ command -v bwrap >/dev/null || {
 }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work"/{bin,proc,sys,dev,mnt,trimui}
+mkdir -p "$work"/{bin,proc,sys,dev,mnt,trimui,etc}
 cp -L "$(type -P sh)" "$work/bin/sh"
 
 # No host procfs, sysfs, devices, network, or writable fixture binds.
@@ -17,7 +17,7 @@ discover() {
 		--ro-bind "$work/bin" /bin --setenv PATH /bin --setenv PRIVATE SECRET
 		--ro-bind "$work/proc" /proc --ro-bind "$work/sys" /sys
 		--ro-bind "$work/dev" /dev --ro-bind "$work/mnt" /mnt
-		--ro-bind "$work/trimui" /usr/trimui
+		--ro-bind "$work/trimui" /usr/trimui --ro-bind "$work/etc" /etc
 		--ro-bind "$PWD/tools/discover.sh" /discover-under-test
 		--remount-ro /
 	)
@@ -58,7 +58,12 @@ put proc/22/comm trimui_inputd
 put proc/22/cmdline SECRET
 put proc/23/comm SECRET
 put proc/mounts 'SECRET /mnt/SDCARD vfat rw,noexec,SECRET 0 0\nSECRET /mnt/mmc exfat ro 0 0\nSECRET /SECRET ext4 rw 0 0'
-put trimui/bin/runtrimui.sh SECRET
+put etc/version 1.1.1
+put etc/openwrt_version 4.0.0
+put trimui/bin/runtrimui.sh 'SECRET\nSDCARD_START_SCRIPTS_DIR=/mnt/SDCARD/System/starts'
+put trimui/bin/trimui_inputd SECRET
+put sys/class/graphics/fb0/modes 'U:1024x768p-60'
+put sys/class/input/event3/device/name 'TRIMUI Player1'
 put trimui/bin/MainUI 'Trimui Brick SECRET'
 put mnt/vendor/bin/dmenu.bin 'RG35xxPlus SECRET\nRGSECRET'
 put sys/devices/system/cpu/cpu0/cpufreq/scaling_governor userspace
@@ -70,11 +75,13 @@ put sys/class/power_supply/hid-00:11:22:33:44:55-battery/capacity SECRET
 put sys/class/power_supply/battery/serial_number SECRET
 put sys/class/led_anim/max_scale 50
 put sys/class/axp/axp_reg SECRET
-for node in input/event0 snd/controlC0 fb0 mali0; do put "dev/$node" SECRET; done
+for node in input/event0 input/event3 uinput snd/controlC0 fb0 dri/renderD128 mali0; do put "dev/$node" SECRET; done
 
 discover
 for line in 'kernel: 5.4-fixture' 'model: Trimui Brick' 'compatible: trimui,tg5040 allwinner,sun50i' \
 	'PID 1: init' 'parent: init' 'running: trimui_inputd' '/mnt/SDCARD: vfat rw noexec' '/mnt/mmc: exfat ro exec' \
+	'firmware: 1.1.1' 'OpenWrt: 4.0.0' 'runtrimui.sh references System/starts' '/usr/trimui/bin/trimui_inputd: present' \
+	'/sys/class/input/event3/device/name: TRIMUI Player1' '/sys/class/graphics/fb0/modes: U:1024x768p-60' /dev/uinput /dev/dri/renderD128 \
 	'/usr/trimui/bin/runtrimui.sh: present' 'Trimui Brick' RG35xxPlus 'tar: yes' 'poweroff: yes' \
 	'/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor: userspace' \
 	'/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies: 600000 2000000' '/sys/class/input/event0/device/name: Gamepad' \
