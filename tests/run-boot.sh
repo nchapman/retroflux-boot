@@ -555,7 +555,7 @@ EOF
 set -eu
 [ "$*" = --device ] && [ "$RETROFLUX_DEVICE" = rg40xxv ] || exit 2
 [ "$LD_LIBRARY_PATH" = /usr/lib ] && [ "$RETROFLUX_STORAGE" = "$PWD" ] || exit 3
-[ -f Roms/Pulse.pulse ] && [ ! -e "$RETROFLUX_READY" ] || exit 4
+[ -d Roms ] && [ ! -e "$RETROFLUX_READY" ] || exit 4
 # Wait for the concurrent helper to install its TERM handler.
 if [ ! -f /record/volume-running ]; then
 	while ! grep -q helper-started /record/calls; do /bin/nap 0.01; done
@@ -584,22 +584,25 @@ EOF
 		[[ ! -e $trial/session.log ]] || fail 'started session without frontend'
 	done
 	chmod +x "$trial/retroflux"
-	scenario='normal app exit'
+	scenario='launch with a supplied Game Boy sample'
+	mkdir "$trial/Roms"
+	local game="$trial/Roms/Sample Game.gb"
+	echo keep >"$game"
 	boot || fail 'app did not return normally'
 	before helper-started frontend
 	before frontend helper-stopped
 	absent poweroff
 	absent stock
 	grep -q 'app diagnostic' "$trial/session.log" || fail 'missing diagnostics'
-	[[ -f $trial/ready && ! -e $fixture/mnt/mmc/Roms/Pulse.pulse ]] || fail 'trial storage not isolated'
+	[[ -f $trial/ready && ! -e "$fixture/mnt/mmc/Roms/${game##*/}" ]] || fail 'trial storage not isolated'
+	[[ ! -e $trial/Roms/Pulse.pulse ]] || fail 'added Pulse to the supplied library'
 
 	scenario='leave a running helper alone and preserve demo data'
 	touch "$fixture/record/volume-running"
-	echo keep >"$trial/Roms/Pulse.pulse"
 	boot || fail 'repeat launch failed'
 	called frontend
 	absent helper-started
-	grep -qx keep "$trial/Roms/Pulse.pulse" || fail 'overwrote existing demo'
+	grep -qx keep "$game" || fail 'overwrote existing game'
 
 	scenario='stalled frontend returns to launcher'
 	rm "$fixture/record/volume-running"

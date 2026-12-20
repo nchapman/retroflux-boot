@@ -6,7 +6,7 @@ The boot and update tools around [Retroflux](https://github.com/nchapman/retrofl
 
 The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
 
-The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Pulse library and returns to the vendor menu without changing startup.
+The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Game Boy library and returns to the vendor menu without changing startup.
 
 ## Development
 

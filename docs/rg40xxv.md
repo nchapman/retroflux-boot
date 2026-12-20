@@ -135,17 +135,19 @@ as an RG40XX V build or drop the model check to force a launch.
 The [trial launcher](../platforms/anbernic/Retroflux.sh) uses the same SDL
 host as the Brick. Build it in the sibling checkout with `mise run brick:build`
 from a revision supporting `RETROFLUX_DEVICE=rg40xxv`. The binary is still
-named `retroflux-brick` in that build. The two files on TF1 are:
+named `retroflux-brick` in that build. Install these files on TF1:
 
 | Source | Destination relative to `/mnt/mmc` |
 | --- | --- |
 | `../retroflux/target/brick/retroflux-brick` | `.retroflux/rg40xxv-trial/retroflux` |
+| Your Game Boy sample (not included) | `.retroflux/rg40xxv-trial/Roms/Tobu Tobu Girl.gb` |
 | `platforms/anbernic/Retroflux.sh` | `Roms/APPS/Retroflux.sh` |
 
 Use an empty trial directory and install the menu entry last. No `dmenu.bin`,
 update archive or extra libraries are needed. The trial uses its own `Roms`,
-`.userdata` and `Saves` under that directory. It seeds only the built-in
-Pulse demo, which plays a tone. Start with the volume low. Each launch has a
+`.userdata` and `Saves` under that directory. The built-in Game Boy core
+runs `.gb` and `.gbc` files directly. The sample filename is an example;
+the launcher doesn't add games. Start with the volume low. Each launch has a
 three-minute timeout in case input fails. The launcher records `session.log`
 and the frontend writes `ready` after presenting. Both are per-run, not a
 history. To uninstall, remove only the menu entry and trial directory;
@@ -157,7 +159,7 @@ frontend and helper in Bubblewrap. It doesn't exercise the physical display.
 ## Next checks
 
 1. Launch Retroflux under Apps. Check the SDL driver, drawable size, controller,
-   Pulse playback and return to the menu before attempting a TF1 override.
+   Game Boy playback and return to the menu before attempting a TF1 override.
 2. Verify power, battery, volume and safe shutdown behavior outside the
    menu, then test recovery and TF2 on backed-up cards. Compare the launcher
    and helpers with a verified vendor image before generalizing to other builds.

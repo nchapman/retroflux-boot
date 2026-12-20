@@ -21,7 +21,6 @@ export RETROFLUX_DEVICE=rg40xxv RETROFLUX_SYSTEM="$root" RETROFLUX_STORAGE="$roo
 export RETROFLUX_READY="$root/ready" RETROFLUX_LAUNCH_LOG=1
 rm -f "$RETROFLUX_READY"
 mkdir -p Roms
-if [ ! -e Roms/Pulse.pulse ]; then printf '\000' >Roms/Pulse.pulse; fi
 
 # Use the AArch64 Mali libraries observed in Clock. Don't change the helper's
 # 32-bit library path. Return even if buttons don't work on the first launch.
