@@ -132,6 +132,10 @@ as an RG40XX V build or drop the model check to force a launch.
 
 ## Attended Apps trial (not a boot package)
 
+**Exit with MENU at the library root.** Power shut down the handheld during
+an app session. Don't rely on it for suspend or on the trial timeout for
+saving progress.
+
 The [trial launcher](../platforms/anbernic/Retroflux.sh) uses the same SDL
 host as the Brick but requires a different ALSA link. Follow the RG40XX V
 runtime instructions in the sibling checkout's `docs/brick.md`, then run
@@ -168,13 +172,42 @@ the Brick SDK imports them without a version. Relinking against the stock
 library restored audio startup on an integer-only null output under QEMU.
 That test doesn't establish audible output on the handheld.
 
-The owner also reported that Power shut the device down during the trial.
-Don't assume it suspends. Use MENU to leave the game and exit the library.
+## RG-specific build on hardware
 
-## Next checks
+The owner confirmed audible Game Boy playback and working volume buttons.
+The speaker PCM ran at 48 kHz, stereo `S32_LE`. One 10.47-second interval
+logged 59.7 fps, no stalls, underruns, drops or xruns. The trial exited with
+status 124 at the deadline and the stock menu was running again. That tests
+the timeout path, not a clean exit via MENU.
 
-1. Check audible Game Boy playback, volume buttons and return to the menu
-   with the RG-specific build before attempting a TF1 override.
-2. Verify power, battery, volume and safe shutdown behavior outside the
-   menu, then test recovery and TF2 on backed-up cards. Compare the launcher
-   and helpers with a verified vendor image before generalizing to other builds.
+Two findings belong to the shared frontend, not the shell:
+
+- [Battery save recovery](https://github.com/nchapman/retroflux/issues/21):
+  after a shutdown, a zero-byte `.srm` blocked launch. The exact cause is
+  unknown. After manual removal of that empty file, the game started and a
+  later save was the expected 8192 bytes. Never prune saves in the launcher:
+  the runtime knows the expected size, and an empty `.srm.lock` is normal.
+- [Audio transitions](https://github.com/nchapman/retroflux/issues/20):
+  a pop was audible entering the pause menu. Don't reset the mixer or restart
+  the volume helper on menu transitions.
+
+## Open: Power during an Apps session
+
+The launcher never requests shutdown. The menu's `pwr_new.sh` delegates to
+`/mnt/mod/ctrl/pwr_new.sh`. With the observed `power.key=2` and HDMI
+disconnected, that script checks for a button chord. When none of its known
+frontends are running, even the chord branch selects `sleep_down`. This does
+**not** establish that a power press in Apps reaches this script. The stock
+`volumeCtrl.dge` helper opens the power key and contains a `poweroff` string;
+that alone doesn't show whether it initiated this shutdown.
+
+Keep the vendor helper and the trial deadline in place. Before changing either:
+
+1. With a backed-up card and no game running, compare a short press in the
+   stock menu, Clock and the Retroflux library. Record boot ID before and
+   after wake to distinguish suspend from reboot. Check which helper handles
+   the event and whether the app gets time to exit. Don't test during a save.
+2. Verify normal MENU exit, low-battery handling and safe shutdown outside the
+   stock menu before attempting a TF1 override. Test recovery and TF2 separately
+   on backed-up cards. Compare the launcher and helpers with a verified vendor
+   image before generalizing to other builds.

@@ -246,6 +246,8 @@ generated boot scripts, cross-build cache and archives are not tracked.
    adds `RETROFLUX_DEVICE=rg40xxv` alongside `brick`, preserving `--lessui`
    and `--local`. The [RG40XX V Apps trial](docs/rg40xxv.md) uses an isolated
    storage root and returns to the calling menu instead of running boot policy.
+   Build it with `mise run rg40xxv:build` (sibling `4283b87`), not the Brick
+   binary: the firmware requires versioned ALSA imports for audio.
 2. Optional: a package task that stages just `retroflux-brick` + `lib/` for
    this repo (today `brick-package.sh` makes a LessUI tool pak).
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
@@ -279,8 +281,10 @@ behavior only after measuring the stock firmware.
 - Brick: see [the stock firmware audit](docs/brick.md) for evidence and
   remaining cold boot, controller, graphics, audio, power and recovery checks.
 - Anbernic: the [RG40XX V audit](docs/rg40xxv.md) found a TF1 override in
-  `dmenu_ln` on build `20260521`. Verify app-mode hardware ownership there,
-  and independently check the Plus launcher, `tar` with gzip and TF2 mounts.
+  `dmenu_ln` on build `20260521`. Game Boy playback, sound and volume buttons
+  worked under Apps. Resolve [Power during an Apps session](docs/rg40xxv.md#open-power-during-an-apps-session)
+  before replacing the menu. Independently check the Plus launcher, `tar` with
+  gzip and TF2 mounts.
 - Both: `tar.gz` size is fine once cores are included (7z would bring back a
   bundled binary — last resort).
 
