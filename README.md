@@ -6,6 +6,8 @@ The boot and update tools around [Retroflux](https://github.com/nchapman/retrofl
 
 The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
 
+The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Pulse library and returns to the vendor menu without changing startup.
+
 ## Development
 
 Use Linux with [mise](https://mise.jdx.dev/) (CI uses 2026.12.12), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces. Keep a `retroflux` checkout next to this directory: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a compatible revision.
@@ -33,7 +35,7 @@ To focus on one family, run `mise run boot:test -- tg5040` with host tools or `m
 
 ## Test a Brick release in Docker
 
-On x86-64 Linux, use a local Docker Engine and `qemu-aarch64`. Build the sibling frontend with `--device` support (commit `d8c2310` or later) before testing:
+On x86-64 Linux, use a local Docker Engine and `qemu-aarch64`. Build the sibling frontend with both `--device` profiles (commit `a0ccb9a` or later) before testing:
 
 ```sh
 (cd ../retroflux && mise run brick:build)

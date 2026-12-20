@@ -45,16 +45,18 @@ SDL_VIDEODRIVER=forced-invalid "$RETROFLUX_SYSTEM/shui" --fullscreen progress Up
 [ "$(cat /tmp/stage/VERSION)" = dev ]
 "$RETROFLUX_SYSTEM/retroflux-brick" --smoke
 
-# Only --device validates the Brick identity. With the right identity, reach
-# SDL through the shipped launcher but fail before signaling a first frame.
+# Both handheld profiles must reach SDL. Fail before any first frame.
 expect_launch_error() {
 	status=0
 	output=$(SDL_VIDEODRIVER=forced-invalid "$RETROFLUX_SYSTEM/launch.sh" 2>&1) || status=$?
-	if [ "$status" -ne 1 ] || [ "$output" != "Error: \"$1\"" ] || [ -e "$RETROFLUX_READY" ]; then
-		echo "Expected '$1' without a ready marker; got exit $status: $output" >&2
-		exit 1
-	fi
+	# The host can log the chosen profile before reporting its failure.
+	case $output in
+	*"Error: \"$1\"") [ "$status" -eq 1 ] && [ ! -e "$RETROFLUX_READY" ] && return 0 ;;
+	esac
+	echo "Expected '$1' without a ready marker; got exit $status: $output" >&2
+	exit 1
 }
-RETROFLUX_DEVICE=wrong expect_launch_error '--device requires RETROFLUX_DEVICE=brick'
+RETROFLUX_DEVICE=wrong expect_launch_error '--device requires RETROFLUX_DEVICE=brick or rg40xxv'
 expect_launch_error 'forced-invalid not available'
+RETROFLUX_DEVICE=rg40xxv expect_launch_error 'forced-invalid not available'
 echo 'Brick Docker test passed: BusyBox release extraction, ARM shui, frontend smoke and --device video failure'

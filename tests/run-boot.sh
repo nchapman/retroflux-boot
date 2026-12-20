@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise the shipped scripts, never the host's mounts, devices or services.
-# Usage: tests/run-boot.sh [--busybox] [tg5040|rg35xxplus]
+# Usage: tests/run-boot.sh [--busybox] [tg5040|rg35xxplus|rg40xxv]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -52,7 +52,11 @@ echo "mount $*" >>/record/calls
 EOF
 cat >"$bin/pidof" <<'EOF'
 #!/bin/sh
-[ "$1" = trimui_inputd ] && [ -f /record/inputd-running ]
+case $1 in
+	trimui_inputd) [ -f /record/inputd-running ] ;;
+	volumeCtrl.dge) [ -f /record/volume-running ] ;;
+	*) exit 1 ;;
+esac
 EOF
 cat >"$work/trimui_inputd" <<'EOF'
 #!/bin/sh
@@ -166,11 +170,13 @@ fresh() {
 # host shell if the sandbox cannot start. Keep options in an array so a
 # comment or missing line continuation cannot detach the command from bwrap.
 boot() {
+	local script=$work/dist/boot-$family.sh
+	if [[ $family == rg40xxv ]]; then script=platforms/anbernic/Retroflux.sh; fi
 	local args=(
 		--unshare-all --die-with-parent --new-session --clearenv --chdir /
 		--ro-bind /usr/lib /usr/lib --ro-bind /lib /lib --ro-bind-try /lib64 /lib64
 		--ro-bind "$bin" /bin --setenv PATH /bin
-		--ro-bind "$work/dist/boot-$family.sh" /boot-under-test
+		--ro-bind "$script" /boot-under-test
 		--ro-bind "$fixture/sys" /sys --dir /tmp --dev-bind /dev/null /dev/null
 		--bind "$fixture/input" /dev/input
 		--ro-bind "$fixture/proc" /proc --bind "$fixture/record" /record
@@ -518,7 +524,95 @@ anbernic_tests() {
 	[[ -L $card ]] || fail 'changed vendor symlink'
 }
 
-if (($# == 0)); then set -- tg5040 rg35xxplus; fi
+# The RG40XX V trial is a menu app, not a boot script. Exercise it with the
+# same private PID namespace, firmware fixtures and shutdown guard as boot().
+app_tests() {
+	cp -L "$(type -P timeout)" "$bin/deadline"
+	cat >"$bin/timeout" <<'EOF'
+#!/bin/sh
+if [ "$3" = 180s ] && [ -e /record/stall ]; then
+	shift 3
+	exec /bin/deadline -k 1s 0.5s "$@"
+fi
+exec /bin/deadline "$@"
+EOF
+	chmod +x "$bin/timeout"
+	fresh 'RG40XX V menu session'
+	entry=/mnt/mmc/Roms/APPS/Retroflux.sh
+	local trial=$fixture/mnt/mmc/.retroflux/rg40xxv-trial
+	local board=$fixture/mnt/vendor/oem/board.ini
+	local helper=$fixture/mnt/mod/ctrl/volumeCtrl.dge
+	mkdir -p "$trial" "${board%/*}" "${helper%/*}" "$fixture${entry%/*}"
+	cp platforms/anbernic/Retroflux.sh "$fixture$entry"
+	cat >"$helper" <<'EOF'
+#!/bin/sh
+trap 'echo helper-stopped >>/record/calls; exit 0' TERM
+echo helper-started >>/record/calls
+while :; do /bin/nap 1; done
+EOF
+	cat >"$trial/retroflux" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$*" = --device ] && [ "$RETROFLUX_DEVICE" = rg40xxv ] || exit 2
+[ "$LD_LIBRARY_PATH" = /usr/lib ] && [ "$RETROFLUX_STORAGE" = "$PWD" ] || exit 3
+[ -f Roms/Pulse.pulse ] && [ ! -e "$RETROFLUX_READY" ] || exit 4
+# Wait for the concurrent helper to install its TERM handler.
+if [ ! -f /record/volume-running ]; then
+	while ! grep -q helper-started /record/calls; do /bin/nap 0.01; done
+fi
+echo frontend >>/record/calls
+echo ready >"$RETROFLUX_READY"
+echo 'app diagnostic' >&2
+if [ -e /record/stall ]; then exec /bin/nap 20; fi
+EOF
+	chmod +x "$helper" "$trial/retroflux"
+	printf RG35xxPlus >"$board"
+	if boot; then fail 'accepted wrong model'; fi
+	absent frontend
+	absent helper-started
+	printf RG40xxV >"$board"
+	mv "$trial/retroflux" "$trial/frontend"
+	for scenario in missing nonexecutable; do
+		if [[ $scenario == nonexecutable ]]; then
+			mv "$trial/frontend" "$trial/retroflux"
+			chmod -x "$trial/retroflux"
+		fi
+		if boot; then fail 'accepted unusable frontend'; fi
+		absent frontend
+		absent helper-started
+		absent poweroff
+		[[ ! -e $trial/session.log ]] || fail 'started session without frontend'
+	done
+	chmod +x "$trial/retroflux"
+	scenario='normal app exit'
+	boot || fail 'app did not return normally'
+	before helper-started frontend
+	before frontend helper-stopped
+	absent poweroff
+	absent stock
+	grep -q 'app diagnostic' "$trial/session.log" || fail 'missing diagnostics'
+	[[ -f $trial/ready && ! -e $fixture/mnt/mmc/Roms/Pulse.pulse ]] || fail 'trial storage not isolated'
+
+	scenario='leave a running helper alone and preserve demo data'
+	touch "$fixture/record/volume-running"
+	echo keep >"$trial/Roms/Pulse.pulse"
+	boot || fail 'repeat launch failed'
+	called frontend
+	absent helper-started
+	grep -qx keep "$trial/Roms/Pulse.pulse" || fail 'overwrote existing demo'
+
+	scenario='stalled frontend returns to launcher'
+	rm "$fixture/record/volume-running"
+	touch "$fixture/record/stall"
+	local rc=0
+	boot || rc=$?
+	[[ $rc == 124 ]] || fail "expected timeout, got $rc"
+	grep -qx 'Retroflux exited: 124' "$trial/session.log" || fail 'missing deadline diagnostic'
+	before frontend helper-stopped
+	absent poweroff
+}
+
+if (($# == 0)); then set -- tg5040 rg35xxplus rg40xxv; fi
 for family in "$@"; do
 	case $family in
 	tg5040)
@@ -531,6 +625,7 @@ for family in "$@"; do
 		common
 		anbernic_tests
 		;;
+	rg40xxv) app_tests ;;
 	*)
 		echo "Unknown family: $family" >&2; exit 1
 		;;

@@ -57,7 +57,7 @@ run = '''
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tools/compose.sh "$work" >/dev/null
-shellcheck "$work"/boot-*.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
+shellcheck "$work"/boot-*.sh platforms/anbernic/Retroflux.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
 '''
 
 [tasks.check]

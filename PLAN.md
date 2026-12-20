@@ -242,8 +242,10 @@ generated boot scripts, cross-build cache and archives are not tracked.
 
 ## 9. Retroflux-side work
 
-1. Brick `--device` implements §6 including optional readiness. Preserve
-   `--lessui` and `--local` as separate modes (sibling `d8c2310`).
+1. The SDL host implements §6 including optional readiness. Sibling `a0ccb9a`
+   adds `RETROFLUX_DEVICE=rg40xxv` alongside `brick`, preserving `--lessui`
+   and `--local`. The [RG40XX V Apps trial](docs/rg40xxv.md) uses an isolated
+   storage root and returns to the calling menu instead of running boot policy.
 2. Optional: a package task that stages just `retroflux-brick` + `lib/` for
    this repo (today `brick-package.sh` makes a LessUI tool pak).
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
