@@ -4,8 +4,9 @@
 but the menu appears to handle some hardware policy itself. Verify what
 replaces it during an app session before replacing it at boot.
 
-Read-only SSH observations from one handheld at the menu. No Retroflux
-binary, boot hook or app was run. `/mnt/vendor/oem/board.ini` contains
+Read-only SSH observations from one handheld before, during and after a
+manual launch of the bundled Clock app. No Retroflux binary or boot hook
+was run. `/mnt/vendor/oem/board.ini` contains
 `RG40xxV` without a trailing newline. The UI contains `RG40xxV` and `V1.1.1`;
 `/mnt/vendor/oem/version.ini` says `20260521`. These identifiers match
 [Anbernic's release listing](https://anbernic.com/pages/system-update).
@@ -50,6 +51,32 @@ TF1 contains six launch scripts, including `Clock.sh`. Each starts
 They set `PYSDL2_DLL_PATH=/usr/lib`. This is evidence for how these apps
 run, not a requirement to copy their process-wide kill commands.
 
+## Clock launch and return
+
+The original `dmenu.bin` exited. Its parent `dmenu_ln` ran `sh /tmp/.next`
+from `/`. The generated file started `/mnt/vendor/bin/mcuCtrl.dge` in the
+background, then ran `/mnt/mmc/Roms/APPS/Clock.sh` in the foreground.
+The **app script**, not `.next`, started `volumeCtrl.dge` alongside Python.
+The MCU helper had the controller open; the volume helper had both the
+controller and power key open. This doesn't establish what either does on
+low battery or suspend.
+
+| Observation | Menu before | Clock | Menu after |
+| --- | --- | --- | --- |
+| Foreground process | `dmenu.bin` | AArch64 `python3` | New `dmenu.bin` |
+| `mcuCtrl.dge` / `volumeCtrl.dge` | Neither | Both | Neither |
+| `fb0` virtual size and depth | 1280×1024, 16 bpp | 640×960, 32 bpp | 1280×1024, 16 bpp |
+| Speaker PCM | Open by menu | Closed | Open by new menu (`SETUP`) |
+
+After exit, `loadapp.sh` retained its PID, but both `dmenu_ln` and the menu
+had new PIDs. Clock's processes and `.next` were gone. The snapshots don't
+identify who removed `.next` or stopped the MCU helper. Reopening the PCM
+isn't proof of audible playback.
+
+For a first Apps test, **return to the caller**. Don't start a second MCU
+helper, relaunch the menu, force a framebuffer mode or use the
+[boot runner](../boot/main.sh), which requests poweroff on frontend exit.
+
 ## Hardware ownership
 
 - **Input:** `ANBERNIC-keys` comes from the kernel GPIO driver. `event1` and
@@ -84,9 +111,11 @@ Both `/usr/lib` and `/usr/lib/aarch64-linux-gnu` have AArch64 SDL2 builds
 with Mali framebuffer driver strings. Both exported all 33 distinct SDL
 symbols imported by the local `shui` and `retroflux-brick` builds combined.
 However, `/usr/lib` EGL and GLESv2 depend directly on `libmali.so.0`, while
-the multiarch copies use `libGLdispatch`. Check the actual mapped libraries
-in an app before bundling SDL or changing the loader path. No loader,
-rendering or sound test was performed.
+the multiarch copies use `libGLdispatch`. Clock had `/dev/fb0` and
+`/dev/mali0` open and mapped `/usr/lib/libSDL2-2.0.so.0.12.0`,
+`/usr/lib/libEGL.so.1.4.0`, `/usr/lib/libGLESv2.so.2.1.0` and
+`/usr/lib/libmali.so.0.20.0`. Its SDL renderer can fall back to software;
+these mappings don't prove Retroflux can create its own GLES context.
 
 TF1 mounted `/dev/mmcblk0p1` at `/mnt/mmc` (writable VFAT, no `noexec`);
 partitions 5, 6 and 7 were ext4 at `/`, `/mnt/vendor` and `/mnt/data`.
@@ -103,11 +132,9 @@ as an RG40XX V build or drop the model check to force a launch.
 
 ## Next checks
 
-1. Open the existing Clock app manually. Compare process ancestry, open
-   devices and mapped libraries with the menu, then exit and verify cleanup.
-2. With permission, test an attended, time-limited app from `Roms/APPS`,
+1. With permission, test an attended, time-limited app from `Roms/APPS`,
    logging SDL video driver, drawable size and controller events. Verify
    return to the menu before attempting a TF1 override.
-3. Verify power, battery, volume and safe shutdown behavior outside the
+2. Verify power, battery, volume and safe shutdown behavior outside the
    menu, then test recovery and TF2 on backed-up cards. Compare the launcher
    and helpers with a verified vendor image before generalizing to other builds.
