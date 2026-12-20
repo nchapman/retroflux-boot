@@ -133,13 +133,13 @@ as an RG40XX V build or drop the model check to force a launch.
 ## Attended Apps trial (not a boot package)
 
 The [trial launcher](../platforms/anbernic/Retroflux.sh) uses the same SDL
-host as the Brick. Build it in the sibling checkout with `mise run brick:build`
-from a revision supporting `RETROFLUX_DEVICE=rg40xxv`. The binary is still
-named `retroflux-brick` in that build. Install these files on TF1:
+host as the Brick but requires a different ALSA link. Follow the RG40XX V
+runtime instructions in the sibling checkout's `docs/brick.md`, then run
+`mise run rg40xxv:build` there. Install these files on TF1:
 
 | Source | Destination relative to `/mnt/mmc` |
 | --- | --- |
-| `../retroflux/target/brick/retroflux-brick` | `.retroflux/rg40xxv-trial/retroflux` |
+| `../retroflux/target/rg40xxv/retroflux` | `.retroflux/rg40xxv-trial/retroflux` |
 | Your Game Boy sample (not included) | `.retroflux/rg40xxv-trial/Roms/Tobu Tobu Girl.gb` |
 | `platforms/anbernic/Retroflux.sh` | `Roms/APPS/Retroflux.sh` |
 
@@ -156,10 +156,25 @@ keep the directory if you want the trial saves.
 `mise run boot:test -- rg40xxv` exercises the actual launcher with a fake
 frontend and helper in Bubblewrap. It doesn't exercise the physical display.
 
+## First attended run
+
+The original Brick-linked build presented Tobu Tobu Girl on a 640×480
+Mali-G31 surface (SDL 2.0.12, `mali`). SDL reported `ANBERNIC-keys` with
+17 buttons, four axes and one hat. The owner confirmed gameplay, but audio
+startup failed with `output has no channels` even with the volume helper
+running. The stock menu used 44.1 kHz signed 16-bit stereo. The stock ALSA
+library provides both legacy and current versions of the channel queries;
+the Brick SDK imports them without a version. Relinking against the stock
+library restored audio startup on an integer-only null output under QEMU.
+That test doesn't establish audible output on the handheld.
+
+The owner also reported that Power shut the device down during the trial.
+Don't assume it suspends. Use MENU to leave the game and exit the library.
+
 ## Next checks
 
-1. Launch Retroflux under Apps. Check the SDL driver, drawable size, controller,
-   Game Boy playback and return to the menu before attempting a TF1 override.
+1. Check audible Game Boy playback, volume buttons and return to the menu
+   with the RG-specific build before attempting a TF1 override.
 2. Verify power, battery, volume and safe shutdown behavior outside the
    menu, then test recovery and TF2 on backed-up cards. Compare the launcher
    and helpers with a verified vendor image before generalizing to other builds.
