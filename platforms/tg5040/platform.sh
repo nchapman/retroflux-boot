@@ -55,61 +55,14 @@ handoff() {
 }
 
 setup_storage() {
-	grep -q " $STORAGE " /proc/mounts || return 1
-	mount -o remount,rw,async "$STORAGE" 2>/dev/null || log 'card remount failed'
+	grep -q " $STORAGE " /proc/mounts
 }
 
 detect_device() {
-	if strings "$VENDOR_UI" | grep -q '^Trimui Brick'; then
-		echo brick
-	else
-		echo smartpro
-	fi
+	strings "$VENDOR_UI" | grep -qx 'Trimui Brick' && echo brick
 }
 
 platform_env() {
 	PATH="$PATH:/usr/trimui/bin"
 	LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/usr/trimui/lib"
-}
-
-setup_hardware() {
-	sysfs devices/system/cpu/cpu0/cpufreq/scaling_governor userspace
-	sysfs devices/system/cpu/cpu0/cpufreq/scaling_setspeed 2000000
-
-	# Rumble motor off; mute/FN switch as input.
-	sysfs class/gpio/export 227
-	sysfs class/gpio/gpio227/direction out
-	sysfs class/gpio/gpio227/value 0
-	sysfs class/gpio/export 243
-	sysfs class/gpio/gpio243/direction in
-	sysfs class/led_anim/max_scale 0
-	if [ "$RETROFLUX_DEVICE" = brick ]; then
-		sysfs class/led_anim/max_scale_lr 0
-		sysfs class/led_anim/max_scale_f1f2 0
-	fi
-	try_run tinymix set 9 1
-	try_run tinymix set 1 0
-	try_run usb_device.sh
-	mkdir -p /tmp/trimui_inputd
-	try_run trimui_inputd &
-	try_run hardwareservice &
-	try_run killall MtpDaemon wpa_supplicant udhcpc
-	try_run rfkill block bluetooth
-	try_run rfkill block wifi
-}
-
-shutdown() {
-	umount -f -l "$STORAGE" 2>/dev/null
-	# Mask and clear interrupts, configure shutdown sources, then cut power.
-	AXP=/sys/class/axp/axp_reg
-	if [ -e "$AXP" ]; then
-		for reg in 0x40 0x41 0x42 0x43 0x44 0x48 0x49 0x4A 0x4B 0x4C; do
-			echo "${reg}00" >"$AXP"
-		done
-		echo 0x220A >"$AXP"
-		sleep 0.05
-		echo 0x2701 >"$AXP"
-		sleep 1
-	fi
-	poweroff
 }

@@ -12,6 +12,18 @@ run = "tools/compose.sh"
 description = "Exercise the boot scripts in isolated Bubblewrap filesystems"
 run = "tests/run-boot.sh"
 
+[tasks."boot:busybox"]
+description = "Exercise both families with BusyBox sh, tar, gzip and strings in Bubblewrap"
+run = "tests/run-boot.sh --busybox"
+
+[tasks."discover:test"]
+run = "tests/test-discover.sh"
+
+[tasks."docker:test"]
+description = "Test a packaged Brick release offline with BusyBox, QEMU and the SDK runtime"
+depends = ["shui:build"]
+run = "tools/test-docker.sh"
+
 [tasks."package:test"]
 run = "tests/test-package.sh"
 
@@ -24,13 +36,13 @@ run = ["shfmt -d tools boot platforms payload tests", "cargo fmt --all --check"]
 [tasks.lint]
 depends = ["compose"]
 run = [
-    "shellcheck dist/boot-*.sh tools/*.sh payload/*.sh tests/*.sh",
+    "shellcheck dist/boot-*.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh",
     "cargo clippy --locked --workspace --all-targets -- -D warnings",
 ]
 
 [tasks.check]
 description = "Check formatting, lint, test the shell and Rust workspace"
-depends = ["fmt:check", "lint", "boot:test", "package:test"]
+depends = ["fmt:check", "lint", "boot:test", "boot:busybox", "discover:test", "package:test"]
 run = "cargo test --locked --workspace"
 
 [tasks."shui:run"]

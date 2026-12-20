@@ -9,56 +9,56 @@ main() {
 		exit 1
 	fi
 	run_from_ram "$@"
+	RETROFLUX_DEVICE=$(detect_device) || exec "$STOCK_ENTRY" "$@"
 	setup_storage || exec "$STOCK_ENTRY" "$@"
-	SYSTEM="$STORAGE/$SYSTEM_DIR"
-	RETROFLUX_PLATFORM=$PLATFORM
-	RETROFLUX_DEVICE=$(detect_device)
-	RETROFLUX_PATH=$SYSTEM
-	SDCARD_PATH=$STORAGE
-	SAVES_PATH=$STORAGE/Saves
-	BIOS_PATH=$STORAGE/Bios
+	SYSTEM=$STORAGE/$SYSTEM_DIR
+	PREV=$SYSTEM.prev
+	STAGE=$SYSTEM.stage
+	ARCHIVE=$STORAGE/$UPDATE_ARCHIVE
 	USERDATA_PATH=$STORAGE/.userdata/$PLATFORM
 	LOGS_PATH=$USERDATA_PATH/logs
 	log_init
 	log "device $RETROFLUX_DEVICE, storage $STORAGE"
 
-	# Power may have failed between the two directory renames.
-	if [ ! -e "$SYSTEM" ] && [ -d "$SYSTEM.prev" ]; then
-		mv "$SYSTEM.prev" "$SYSTEM" || exec "$STOCK_ENTRY" "$@"
+	# A previous version without a current one means a rename was interrupted.
+	# Both together mean a trial is pending. Never overwrite its backup.
+	if [ ! -e "$SYSTEM" ] && [ -d "$PREV" ]; then
+		mv "$PREV" "$SYSTEM" || exec "$STOCK_ENTRY" "$@"
 	fi
 	platform_env
-	LD_LIBRARY_PATH="$SYSTEM/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-	export LD_LIBRARY_PATH
-	if [ -f "$STORAGE/$UPDATE_ARCHIVE" ]; then apply_update; fi
-	if [ ! -x "$SYSTEM/$ENTRY" ]; then
+	export LD_LIBRARY_PATH="$SYSTEM/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+	if [ -f "$ARCHIVE" ] && [ ! -e "$PREV" ]; then apply_update; fi
+	if [ ! -x "$SYSTEM/$ENTRY" ] && [ ! -d "$PREV" ]; then
 		log "no payload in $SYSTEM; starting stock"
 		exec "$STOCK_ENTRY" "$@"
 	fi
 
-	handoff || log 'could not refresh boot handoff'
-	RETROFLUX_VERSION=$(cat "$SYSTEM/VERSION" 2>/dev/null)
-	RETROFLUX_VERSION=${RETROFLUX_VERSION:-unknown}
-	PATH="$SYSTEM/bin:$PATH"
-	export SDCARD_PATH SAVES_PATH BIOS_PATH USERDATA_PATH LOGS_PATH
-	export RETROFLUX_PATH RETROFLUX_PLATFORM RETROFLUX_DEVICE RETROFLUX_VERSION
-	mkdir -p "$STORAGE/Roms" "$SAVES_PATH" "$BIOS_PATH" 2>/dev/null
+	# Keep the known-good handoff during a trial. Install it immediately on
+	# first boot, where no previous system exists.
+	if [ ! -d "$PREV" ]; then handoff || log 'could not refresh boot handoff'; fi
+	unset RETROFLUX_READY
+	export RETROFLUX_DEVICE RETROFLUX_STORAGE="$STORAGE" RETROFLUX_SYSTEM="$SYSTEM"
+	mkdir -p "$STORAGE/Roms" "$STORAGE/Saves" "$STORAGE/Bios" 2>/dev/null
 	if [ -f "$USERDATA_PATH/auto.sh" ]; then
 		log 'running auto.sh'
 		run_logged "$LOGS_PATH/auto.sh.log" sh "$USERDATA_PATH/auto.sh"
 	fi
-	setup_hardware
 	if [ -f "$LOGS_PATH/retroflux.log" ]; then
 		mv "$LOGS_PATH/retroflux.log" "$LOGS_PATH/retroflux.log.1"
 	fi
+	if [ -d "$PREV" ]; then export RETROFLUX_READY="${0%/*}/ready"; fi
 	log "starting $ENTRY"
 	run_logged "$LOGS_PATH/retroflux.log" "$SYSTEM/$ENTRY"
 	log "$ENTRY exited with status $?"
+	if [ -n "${RETROFLUX_READY:-}" ]; then
+		finish_trial || log 'could not finalize trial; check backup on next boot'
+	fi
 
-	# Never return to the stock launcher after a frontend session.
+	# PID 1 owns shutdown. A successful request may also return before the
+	# system stops; don't let the vendor launcher start another session.
 	sync
-	shutdown
-	log 'shutdown returned'
-	sleep 60
+	poweroff || log 'poweroff failed; waiting for manual shutdown'
+	while :; do sleep 3600; done
 }
 
 main "$@"

@@ -1,0 +1,60 @@
+#!/bin/sh
+# Docker entrypoint. Extract the boot handoff as data only; Bubblewrap tests it.
+set -eu
+[ -f /.dockerenv ] || exit 1
+export RETROFLUX_DEVICE=brick RETROFLUX_STORAGE=/mnt/SDCARD
+export RETROFLUX_SYSTEM=/mnt/SDCARD/.retroflux/tg5040 RETROFLUX_READY=/tmp/ready
+cd "$RETROFLUX_STORAGE"
+cat >/tmp/release.zip
+unzip -q /tmp/release.zip
+[ -s trimui/app/MainUI ]
+mkdir -p "$RETROFLUX_SYSTEM" Roms
+tar -xzf Retroflux.tar.gz -C "$RETROFLUX_SYSTEM"
+[ "$(cat "$RETROFLUX_SYSTEM/PLATFORM")" = tg5040 ]
+[ "$(cat "$RETROFLUX_SYSTEM/VERSION")" = dev ]
+
+# Supply the missing binfmt dispatch on the disposable card. Both ARM files
+# and launch.sh run unmodified; only the executable names get wrappers.
+for program in shui retroflux-brick; do
+	file=$RETROFLUX_SYSTEM/$program
+	[ -x "$file" ]
+	mv "$file" "$file.arm64"
+	cat >"$file" <<'SH'
+#!/bin/sh
+exec qemu-aarch64 -cpu cortex-a53 -L /sdk \
+	-E LD_LIBRARY_PATH=/lib64:/usr/lib64:/usr/lib -E LD_BIND_NOW=1 \
+	-E ALSA_CONFIG_PATH=/dev/null "$0.arm64" "$@"
+SH
+	chmod +x "$file"
+done
+
+# One extraction, even with a nonzero child status.
+status=0
+"$RETROFLUX_SYSTEM/shui" --headless progress Installing -- sh -c '
+	tar -xzOf Retroflux.tar.gz VERSION >>/tmp/versions || exit 1
+	exit 37
+' || status=$?
+if [ "$status" -ne 37 ] || [ "$(cat /tmp/versions)" != dev ]; then
+	echo "shui progress: expected one extraction and exit 37, got exit $status" >&2
+	exit 1
+fi
+# Exercise the boot command's real SDL failure path with a complete update.
+mkdir /tmp/stage
+SDL_VIDEODRIVER=forced-invalid "$RETROFLUX_SYSTEM/shui" --fullscreen progress Updating -- \
+	tar -xzf Retroflux.tar.gz -C /tmp/stage
+[ "$(cat /tmp/stage/VERSION)" = dev ]
+"$RETROFLUX_SYSTEM/retroflux-brick" --smoke
+
+# Only --device validates the Brick identity. With the right identity, reach
+# SDL through the shipped launcher but fail before signaling a first frame.
+expect_launch_error() {
+	status=0
+	output=$(SDL_VIDEODRIVER=forced-invalid "$RETROFLUX_SYSTEM/launch.sh" 2>&1) || status=$?
+	if [ "$status" -ne 1 ] || [ "$output" != "Error: \"$1\"" ] || [ -e "$RETROFLUX_READY" ]; then
+		echo "Expected '$1' without a ready marker; got exit $status: $output" >&2
+		exit 1
+	fi
+}
+RETROFLUX_DEVICE=wrong expect_launch_error '--device requires RETROFLUX_DEVICE=brick'
+expect_launch_error 'forced-invalid not available'
+echo 'Brick Docker test passed: BusyBox release extraction, ARM shui, frontend smoke and --device video failure'

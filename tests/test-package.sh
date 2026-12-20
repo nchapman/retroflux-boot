@@ -63,7 +63,7 @@ card = Path(card)
 assert not any(p.is_symlink() for p in card.rglob('*'))
 assert {str(p.relative_to(card)): p.read_bytes() for p in card.rglob('*') if p.is_file()} == files
 PY
-	[ "$("$card/.retroflux/$family/launch.sh")" = --device ]
+	# The composed boot tests exercise launch.sh inside Bubblewrap.
 done
 
 refuse() {

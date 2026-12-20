@@ -12,7 +12,7 @@ log() {
 log_init() {
 	LOG_FILE=$LOGS_PATH/boot.log
 	mkdir -p "$LOGS_PATH" 2>/dev/null
-	echo "===== $(date '+%Y-%m-%d %H:%M:%S') $RETROFLUX_PLATFORM =====" 2>/dev/null >>"$LOG_FILE"
+	echo "===== $(date '+%Y-%m-%d %H:%M:%S') $PLATFORM =====" 2>/dev/null >>"$LOG_FILE"
 }
 
 # A failed redirection skips the whole group. If the command did run, return
@@ -32,19 +32,10 @@ run_logged() {
 
 # The update can replace the script on the card while this shell is reading it.
 run_from_ram() {
-	case $0 in /tmp/retroflux-boot.*) return ;; esac
-	ram=/tmp/retroflux-boot.$$
-	cp "$0" "$ram" || exit 1
-	exec sh "$ram" "$@"
-}
-
-try_run() {
-	command -v "$1" >/dev/null 2>&1 || return 0
-	"$@" >/dev/null 2>&1
-}
-
-sysfs() {
-	echo "$2" 2>/dev/null >"/sys/$1"
+	case $0 in /tmp/retroflux-boot.*/boot.sh) return ;; esac
+	ram=$(mktemp -d /tmp/retroflux-boot.XXXXXX) || exit 1
+	cp "$0" "$ram/boot.sh" || exit 1
+	exec sh "$ram/boot.sh" "$@"
 }
 
 # No shui before the first install. During an update the old copy wraps tar
@@ -66,7 +57,7 @@ update_fail() {
 	if [ "${2:-}" = invalid ]; then rm -f "$ARCHIVE"; fi
 	log "update failed: $1"
 	if [ -x "$SYSTEM/shui" ]; then
-		"$SYSTEM/shui" --fullscreen message 'Update failed' --subtext "$1. Keeping the previous version." --confirm OK
+		"$SYSTEM/shui" --fullscreen message 'Update failed' --subtext "$1. Keeping the previous version." --confirm OK --timeout 30
 	fi
 	return 1
 }
@@ -99,9 +90,6 @@ complete_payload() {
 }
 
 apply_update() {
-	ARCHIVE=$STORAGE/$UPDATE_ARCHIVE
-	STAGE=$SYSTEM.stage
-	PREV=$SYSTEM.prev
 	log "installing $ARCHIVE"
 
 	if ! rm -rf "$STAGE" || ! mkdir -p "$STAGE"; then
@@ -124,7 +112,7 @@ apply_update() {
 		update_fail 'Archive is incomplete' invalid
 		return
 	fi
-	if ! rm -rf "$PREV" || { [ -e "$SYSTEM" ] && ! mv "$SYSTEM" "$PREV"; }; then
+	if [ -e "$SYSTEM" ] && ! mv "$SYSTEM" "$PREV"; then
 		update_fail 'Cannot back up current system'
 		return
 	fi
@@ -133,7 +121,25 @@ apply_update() {
 		return
 	fi
 	sync
-	rm -f "$ARCHIVE"
-	rm -rf "$PREV"
+	rm -f "$ARCHIVE" || log 'could not remove update archive'
 	log 'installation complete'
+}
+
+# A trial spans one frontend session. Check the private RAM marker only once,
+# after the process exits. Power loss leaves .prev for another attempt.
+finish_trial() {
+	if [ "$(cat "$RETROFLUX_READY" 2>/dev/null)" = ready ]; then
+		# Retire by rename before deleting: an interrupted cleanup must never
+		# look like a usable backup on the next boot.
+		log 'first frame presented; accepting update'
+		rm -rf "$STAGE" && mv "$PREV" "$STAGE" || return 1
+		rm -rf "$STAGE" || log 'could not clean up retired system'
+	elif rm -rf "$STAGE" && mv "$SYSTEM" "$STAGE" && mv "$PREV" "$SYSTEM"; then
+		log 'startup failed; restored previous system for next boot'
+		rm -rf "$STAGE"
+	else
+		log 'rollback failed; keeping previous system for recovery'
+		return 1
+	fi
+	handoff || log 'could not refresh boot handoff'
 }

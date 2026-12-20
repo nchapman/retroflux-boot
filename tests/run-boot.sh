@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise the shipped scripts, never the host's mounts, devices or services.
-# Usage: tests/run-boot.sh [tg5040|rg35xxplus]
+# Usage: tests/run-boot.sh [--busybox] [tg5040|rg35xxplus]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -15,18 +15,33 @@ tools/compose.sh "$work/dist" >/dev/null
 # are fixtures. Copy regular utilities rather than exposing all of /usr/bin.
 bin=$work/bin
 mkdir "$bin"
-for tool in sh cat grep mkdir rmdir rm mv cp chmod ln cmp head tar gzip date readlink dirname; do
+for tool in sh cat grep mkdir rm mv cp chmod cmp tar gzip date mktemp strings; do
 	cp -L "$(type -P "$tool")" "$bin/$tool"
 done
+# Exercise the real ash interpreter (including RAM re-exec), tar and binary
+# model detection. Keep control of mount, poweroff and fault injection stubs.
+if [[ ${1:-} == --busybox ]]; then
+	shift
+	busybox=${BUSYBOX:-$(type -P busybox || echo /usr/lib/initcpio/busybox)}
+	[[ -x $busybox ]] || {
+		echo 'Install BusyBox or set BUSYBOX=/path/to/busybox' >&2; exit 1
+	}
+	cp -L "$busybox" "$bin/busybox"
+	for tool in sh tar gzip strings; do ln -sf busybox "$bin/$tool"; done
+fi
 mv "$bin/mv" "$bin/move"
 cat >"$bin/mv" <<'EOF'
 #!/bin/sh
-case $1 in *.stage) if [ -f /record/fail-swap ]; then exit 1; fi ;; esac
+case $1:$2 in
+	*.stage:*) if [ -f /record/fail-swap ]; then exit 1; fi ;;
+	*.prev:*.stage) if [ -f /record/fail-retire ]; then exit 1; fi ;;
+	*.prev:*) if [ -f /record/fail-restore ]; then exit 1; fi ;;
+esac
 exec /bin/move "$@"
 EOF
 cat >"$bin/mountpoint" <<'EOF'
 #!/bin/sh
-[ "$2" = /mnt/sdcard ] && [ -f /record/mounted ]
+[ "$2" = /mnt/mmc ] || { [ "$2" = /mnt/sdcard ] && [ -f /record/mounted ]; }
 EOF
 cat >"$bin/mount" <<'EOF'
 #!/bin/sh
@@ -35,16 +50,30 @@ echo "mount $*" >>/record/calls
 [ -f /record/fail-"$2" ] && exit 1
 : >/record/mounted
 EOF
-cat >"$bin/umount" <<'EOF'
-#!/bin/sh
-echo "umount $*" >>/record/calls
-[ "$1" = /mnt/sdcard ] || exit 0
-[ -f /record/mounted ] && [ ! -f /record/busy ] || exit 1
-mv /mnt/sdcard /mnt/unmounted && mkdir /mnt/sdcard && rm /record/mounted
-EOF
-for cmd in poweroff sync sleep; do
+for cmd in umount sync killall rfkill hardwareservice trimui_inputd; do
 	printf '#!/bin/sh\necho "%s $*" >>/record/calls\n' "$cmd" >"$bin/$cmd"
 done
+# A real poweroff ends the boot process. Terminate ONLY the parent in the
+# private PID namespace. On the host-shell run let the call return first to
+# check that a failed shutdown waits instead of returning to stock. Ash has
+# a built-in sleep which bypasses the external sleep stub.
+cat >"$bin/poweroff" <<'EOF'
+#!/bin/sh
+echo poweroff >>/record/calls
+if [ ! -f /bin/busybox ]; then exit 1; fi
+exec /bin/stop-test
+EOF
+cat >"$bin/sleep" <<'EOF'
+#!/bin/sh
+echo "sleep $*" >>/record/calls
+if [ "$1" = 3600 ]; then exec /bin/stop-test; fi
+EOF
+cat >"$bin/stop-test" <<'EOF'
+#!/bin/sh
+[ -f /boot-under-test ] && [ -f /record/calls ] && [ "$PPID" -gt 1 ] || exit 1
+echo shutdown-complete >>/record/calls
+kill -TERM "$PPID"
+EOF
 cat >"$work/shui" <<'EOF'
 #!/bin/sh
 echo "shui $*" >>/record/calls
@@ -55,12 +84,21 @@ done
 EOF
 cat >"$work/retroflux-brick" <<'EOF'
 #!/bin/sh
-echo "frontend $* device=$RETROFLUX_DEVICE version=$RETROFLUX_VERSION sd=$SDCARD_PATH" >>/record/calls
+version=$(cat "$RETROFLUX_SYSTEM/VERSION")
+echo "frontend $* device=$RETROFLUX_DEVICE version=$version sd=$RETROFLUX_STORAGE" >>/record/calls
+if [ -n "${RETROFLUX_READY:-}" ]; then
+	[ -d "$RETROFLUX_SYSTEM.prev" ] || exit 1
+	echo trial >>/record/calls
+	[ ! -e /record/fail-startup ] || exit 1
+	[ ! -e "$RETROFLUX_READY" ] || exit 1
+	echo ready >"$RETROFLUX_READY"
+	if [ -e /record/quit ]; then exit 0; fi
+fi
+# A later error must not undo a version that already presented a frame.
 exit 3
 EOF
 printf '#!/bin/sh\necho "stock $*" >>/record/calls\nexit 0\nRG35xxPlus\n' >"$work/stock"
 chmod +x "$bin"/* "$work/shui" "$work/retroflux-brick" "$work/stock"
-ln -s cat "$bin/strings"
 
 fail() {
 	echo "FAIL: $family / $scenario: $*" >&2
@@ -87,7 +125,7 @@ fresh() {
 	if [[ $family == tg5040 ]]; then
 		sd=/mnt/SDCARD
 		vendor=$fixture/trimui/bin/MainUI
-		echo 'Trimui Brick' >"$vendor"
+		printf '\177ELF\0Trimui Brick\0' >"$vendor"
 		cp "$work/stock" "$fixture/trimui/bin/runtrimui.sh"
 		echo "/dev/mmcblk0p1 $sd vfat rw 0 0" >"$fixture/proc/mounts"
 	else
@@ -115,9 +153,18 @@ boot() {
 		--bind "$fixture/mnt" /mnt --bind "$fixture/trimui" /usr/trimui
 	)
 	: >"$calls"
-	bwrap "${args[@]}" /bin/sh "$entry" "$@" 2>"$fixture/record/stderr"
+	local rc=0
+	timeout 10s bwrap "${args[@]}" /bin/sh "$entry" "$@" 2>"$fixture/record/stderr" || rc=$?
+	if [[ $rc == 143 ]] && grep -qx shutdown-complete "$calls"; then return 0; fi
+	return "$rc"
 }
-run_boot() { boot "$@" || fail "boot exited $?"; }
+run_boot() {
+	boot "$@" || fail "boot exited $?"
+	if grep -q '^frontend ' "$calls"; then
+		[[ $(grep -c '^frontend ' "$calls") == 1 ]] || fail 'frontend launched more than once'
+		before frontend poweroff
+	fi
+}
 
 payload() {
 	mkdir -p "$1"
@@ -145,6 +192,17 @@ common() {
 	[[ $status == 1 && ! -s $calls ]] || fail 'expected refusal before any device operation'
 	grep -q 'missing vendor' "$fixture/record/stderr" || fail 'missing firmware diagnostic'
 
+	fresh 'unrecognized device'
+	if [[ $family == tg5040 ]]; then
+		echo 'Trimui Smart Pro' >"$vendor"
+	else
+		printf '#!/bin/sh\necho "stock $*" >>/record/calls\nexit 0\nRG35xxSP\n' >"$vendor"
+	fi
+	archive "$card"
+	run_boot unsupported
+	called 'stock unsupported'
+	[[ -f $card/Retroflux.tar.gz ]] || fail 'consumed update on unsupported hardware'
+
 	fresh 'empty card'
 	run_boot stock-arg
 	called 'stock stock-arg'
@@ -158,6 +216,13 @@ common() {
 	absent shui
 	called "frontend --device device=$device version=new sd=$sd"
 	before frontend poweroff
+	called shutdown-complete
+	if [[ ! -f $bin/busybox ]]; then called 'sleep 3600'; fi
+	absent killall
+	absent rfkill
+	absent trimui_inputd
+	absent hardwareservice
+	absent 'mount -o remount'
 	mkdir -p "$card/.userdata/$family"
 	printf '#!/bin/sh\necho auto >>/record/calls\n' >"$card/.userdata/$family/auto.sh"
 	chmod +x "$card/.userdata/$family/auto.sh"
@@ -173,8 +238,57 @@ common() {
 	run_boot
 	called 'shui --fullscreen progress Updating Retroflux… --subtext Do not power off -- tar -xzf'
 	before 'progress' frontend
+	called trial
 	called 'version=new'
 	[[ ! -e $system.prev && ! -e $card/Retroflux.tar.gz ]] || fail 'update not cleaned up'
+
+	fresh 'interrupted trial, user quits after first frame'
+	payload "$system.prev" old
+	payload "$system" pending
+	archive "$card"
+	touch "$fixture/record/quit"
+	run_boot
+	called trial
+	called 'version=pending'
+	absent progress
+	[[ ! -e $system.prev && -f $card/Retroflux.tar.gz ]] || fail 'lost deferred update or kept a stale backup'
+	run_boot
+	called 'version=new'
+
+	fresh 'startup failed before first frame'
+	payload "$system" old
+	archive "$card"
+	touch "$fixture/record/fail-startup" "$card/user-file"
+	run_boot
+	called trial
+	called 'version=new'
+	absent 'version=old'
+	[[ $(cat "$system/VERSION") == old && -e $card/user-file && ! -e $card/Retroflux.tar.gz ]] || fail 'did not restore previous system'
+	run_boot
+	called 'version=old'
+	absent trial
+
+	fresh 'failed retirement leaves a retryable trial'
+	payload "$system.prev" old
+	payload "$system" pending
+	touch "$fixture/record/fail-retire"
+	run_boot
+	[[ -d $system.prev && -d $system ]] || fail 'lost trial or backup'
+	rm "$fixture/record/fail-retire"
+	run_boot
+	called trial
+	[[ ! -e $system.prev ]] || fail 'backup not retired on retry'
+
+	fresh 'rollback interrupted after moving the failed system aside'
+	payload "$system.prev" old
+	payload "$system" pending
+	touch "$fixture/record/"fail-{startup,restore}
+	run_boot
+	[[ -d $system.prev && ! -e $system ]] || fail 'expected only backup and stage'
+	rm "$fixture/record/fail-restore"
+	run_boot
+	called 'version=old'
+	absent trial
 
 	fresh 'unwritable log directory'
 	payload "$system" old
@@ -217,6 +331,7 @@ common() {
 		if [[ $kind == truncated ]]; then printf 'broken' >"$card/Retroflux.tar.gz"; fi
 		run_boot
 		called 'shui --fullscreen message Update failed'
+		called '--timeout 30'
 		called 'version=old'
 		[[ ! -e $card/Retroflux.tar.gz && ! -e $system.stage ]] || fail 'failed update not cleaned up'
 	done
@@ -257,38 +372,40 @@ anbernic_tests() {
 	absent 'mount -t'
 	cmp "$fixture/mnt/mmc/dmenu.bin" "$work/dist/boot-$family.sh" || fail 'missing TF1 handoff'
 
-	fresh 'exfat after previous TF1 fallback'
+	fresh 'TF2 exfat fallback'
 	rm "$fixture/record/mounted"
-	rmdir "$card"
-	ln -s /mnt/mmc "$card"
 	touch "$fixture/record/fail-vfat"
+	archive "$card"
 	run_boot
 	before 'mount -t vfat' 'mount -t exfat'
-	[[ ! -L $card ]] || fail 'stale link'
+	called "sd=$sd"
 
 	fresh 'no TF2'
 	rm "$fixture/record/mounted"
 	touch "$fixture/record/"fail-{vfat,exfat}
-	archive "$fixture/mnt/mmc"
 	run_boot
-	called "sd=$sd"
-	[[ $(readlink "$card") == /mnt/mmc && -x $fixture/mnt/mmc/.retroflux/$family/launch.sh ]] || fail 'no TF1 fallback'
+	called stock
+	[[ ! -L $card ]] || fail 'created a TF1 alias'
 
-	fresh 'TF1 wins'
+	fresh 'TF1 wins without disturbing TF2'
 	touch "$card/game"
-	archive "$fixture/mnt/mmc"
-	run_boot
-	called 'umount /mnt/sdcard'
-	[[ $(readlink "$card") == /mnt/mmc && -f $fixture/mnt/unmounted/game ]] || fail 'bad TF1 switch'
-
-	fresh 'busy TF2'
-	touch "$card/game" "$fixture/record/busy"
 	archive "$fixture/mnt/mmc"
 	payload "$system" old
 	run_boot
-	called 'umount /mnt/sdcard'
-	called 'version=old'
-	[[ ! -L $card && -f $card/game ]] || fail 'busy TF2 changed'
+	absent umount
+	called 'version=new sd=/mnt/mmc'
+	[[ ! -L $card && -f $card/game ]] || fail 'TF2 changed'
+	mv "$fixture/mnt/mmc/.retroflux/$family" "$fixture/mnt/mmc/.retroflux/$family.prev"
+	run_boot
+	called 'version=new sd=/mnt/mmc'
+
+	fresh 'existing symlink is not a card'
+	rmdir "$card"
+	ln -s /mnt/mmc "$card"
+	run_boot
+	called stock
+	absent 'mount -t'
+	[[ -L $card ]] || fail 'changed vendor symlink'
 }
 
 if (($# == 0)); then set -- tg5040 rg35xxplus; fi
