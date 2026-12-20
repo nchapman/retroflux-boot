@@ -1,0 +1,109 @@
+# Anbernic RG40XX V: launcher and hardware audit
+
+**Use the Apps menu first.** This image also has a TF1 launcher override,
+but the menu appears to handle some hardware policy itself. Verify what
+replaces it during an app session before replacing it at boot.
+
+Read-only SSH observations from one handheld at the menu. No Retroflux
+binary, boot hook or app was run. `/mnt/vendor/oem/board.ini` contains
+`RG40xxV` without a trailing newline. The UI contains `RG40xxV` and `V1.1.1`;
+`/mnt/vendor/oem/version.ini` says `20260521`. **This image has a mod layer:**
+`/mnt/mod/ctrl/configs/ver.cfg` says `3.9.8`, the launcher calls its autostart
+script and its apps are installed. Don't assume the same hooks or helpers
+exist on an unmodified 1.1.1 image or on the RG35XX Plus.
+
+## Who launches what
+
+The running process tree agreed with the firmware scripts:
+
+```text
+systemd → launcher.service (generated from /etc/init.d/launcher.sh)
+           ├─ cexpert
+           └─ launcher.sh → loadapp.sh → dmenu_ln → dmenu.bin
+```
+
+- `/etc/init.d/launcher.sh` mounts the vendor partition, starts `cexpert`
+  and runs `/mnt/vendor/ctrl/loadapp.sh` in the background. The service
+  has `Restart=no`; the **shell loop** below is what brings the menu back.
+- `loadapp.sh` prepares storage, distinguishes charging from normal boot,
+  handles networking and calls `mmc_new.sh add` before `/mnt/mod/ctrl/autostart`.
+  It then loops over `/mnt/vendor/ctrl/dmenu_ln` (lines 210–231). Don't rerun
+  the initialization scripts: they include partition resize and format paths.
+- `dmenu_ln` is a Bash script. Normally it runs `/mnt/vendor/bin/dmenu.bin`
+  from `/` as root with `LD_LIBRARY_PATH=/usr/lib32:/usr/lib:/mnt/vendor/lib`.
+  It prefers `/mnt/mmc/dmenu.bin` if that file exists. Alternate UI and video
+  flags can override the selection. None were present during inspection.
+- The wrapper usually discards stdout and stderr. On success it runs
+  `sh /tmp/.next` if present. On failure it sleeps 30 seconds. Then the
+  outer loop can run the wrapper again. **Simply exiting a TF1 override
+  does not select the stock UI.** For fallback, exec the original vendor
+  binary with its original environment, not the wrapper. An ordinary app
+  should instead return to its caller. Don't create or edit `.next`.
+
+The UI names both `/mnt/mmc/Roms/APPS` and `/mnt/sdcard/Roms/APPS`.
+TF1 contains six launch scripts, including `Clock.sh`. Each starts
+`/mnt/mod/ctrl/volumeCtrl.dge` if installed and stops the helper on exit.
+They set `PYSDL2_DLL_PATH=/usr/lib`. This is evidence for how these apps
+run, not a requirement to copy their process-wide kill commands.
+
+## Hardware ownership
+
+- **Input:** `ANBERNIC-keys` comes from the kernel GPIO driver. `event1` and
+  `js0` share the same sysfs device. There was no userspace virtual controller
+  to start. The other devices were `axp2202-pek` and `dierct-keys-polled`.
+  Match names, not event numbers. The Clock app's `input.py` uses raw event
+  codes; `/mnt/vendor/deep/retro/autoconfig/udev/ANBERNIC-keys.cfg` describes
+  a hat, buttons and axes. Neither establishes SDL button indices.
+- **Power and volume:** `dmenu.bin` had the power key and controller open.
+  `systemd-logind` also held the power key, but `logind.conf` sets
+  `HandlePowerKey=ignore`. The UI contains low-battery shutdown messages and
+  references the vendor power script, which defers to `/mnt/mod/ctrl/pwr_new.sh`.
+  That script distinguishes the UI, RetroArch and other processes. The app
+  helper references power keys, voltage, brightness, volume and poweroff.
+  These strings don't prove which protections run outside the menu. No
+  `volumeCtrl.dge` process was running at the menu.
+- **Video:** the menu held `/dev/fb0`, `/dev/disp` and `/dev/ion`. HDMI was
+  disconnected. `fb0` advertised 640×480 and 1280×1024 modes; virtual size
+  was 1280×1024 at 16 bpp. The mod's saved framebuffer record begins with
+  640×480 visible, 640×960 virtual, 32 bpp. Don't infer the SDL drawable size
+  or pixel format from either snapshot. `/dev/mali0` and `mali_kbase` were
+  present, with no DRM device nodes observed.
+- **Audio:** the menu held `/dev/snd/pcmC0D0p` (`audiocodec`). ALSA also
+  lists HDMI playback on card 2. Device presence doesn't establish mixer state.
+
+## Runtime and storage implications
+
+Ubuntu 22.04 LTS, Linux 4.9.170 AArch64, glibc 2.35, `/bin/sh` → `dash`.
+The menu is **32-bit ARM** using SDL 1.2. That doesn't force a 32-bit port:
+the AArch64 loader, ALSA, SDL2, EGL and GLESv2 libraries are installed.
+Both `/usr/lib` and `/usr/lib/aarch64-linux-gnu` have AArch64 SDL2 builds
+with Mali framebuffer driver strings. Both exported all 33 distinct SDL
+symbols imported by the local `shui` and `retroflux-brick` builds combined.
+However, `/usr/lib` EGL and GLESv2 depend directly on `libmali.so.0`, while
+the multiarch copies use `libGLdispatch`. Check the actual mapped libraries
+in an app before bundling SDL or changing the loader path. No loader,
+rendering or sound test was performed.
+
+TF1 mounted `/dev/mmcblk0p1` at `/mnt/mmc` (writable VFAT, no `noexec`);
+partitions 5, 6 and 7 were ext4 at `/`, `/mnt/vendor` and `/mnt/data`.
+`/mnt/sdcard` existed but **was not mounted**. `mmc_new.sh` considers
+`mmcblk1` and `mmcblk2`, partitioned or not, and handles VFAT, exFAT and NTFS.
+`cexpert` references its add/remove paths. Prefer an existing mount over
+trying to mount a guessed block device. `/tmp` is on the root filesystem;
+`/run` is tmpfs. The [common runner](../boot/lib.sh) currently assumes
+`/tmp` is RAM and leaves its temporary copy there.
+
+The [Plus hook](../platforms/rg35xxplus/platform.sh) only recognizes
+`RG35xxPlus`. It would fall back on this unit. Don't use the Plus package
+as an RG40XX V build or drop the model check to force a launch.
+
+## Next checks
+
+1. Open the existing Clock app manually. Compare process ancestry, open
+   devices and mapped libraries with the menu, then exit and verify cleanup.
+2. With permission, test an attended, time-limited app from `Roms/APPS`,
+   logging SDL video driver, drawable size and controller events. Verify
+   return to the menu before attempting a TF1 override.
+3. Verify power, battery, volume and safe shutdown behavior outside the
+   menu, then test recovery and TF2 on backed-up cards. A second firmware
+   sample is needed to distinguish vendor behavior from mod additions.

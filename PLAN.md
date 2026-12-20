@@ -276,7 +276,9 @@ behavior only after measuring the stock firmware.
   mount execution flags, stock daemons and input/display/audio interfaces.
 - Brick: see [the stock firmware audit](docs/brick.md) for evidence and
   remaining cold boot, controller, graphics, audio, power and recovery checks.
-- rg35xxplus: stock init execs `dmenu.bin`; `tar` with gzip; TF2 exfat fallback.
+- Anbernic: the [RG40XX V audit](docs/rg40xxv.md) found a TF1 override in
+  `dmenu_ln` on a modified image. Verify app-mode hardware ownership there,
+  and independently check the Plus launcher, `tar` with gzip and TF2 mounts.
 - Both: `tar.gz` size is fine once cores are included (7z would bring back a
   bundled binary — last resort).
 
