@@ -18,8 +18,13 @@ for family in tg5040 rg35xxplus; do
 	card="$work/card $family"
 	mkdir -p "$card/Saves"
 	echo keep >"$card/Saves/game"
-	sh "$root/tools/package.sh" "$family" "$payload"
-	sh "$root/tools/deploy.sh" "$family" --path "$card" "$payload"
+	# Exercise both version inputs and argument quoting through the public tasks.
+	if [ "$family" = tg5040 ]; then
+		env VERSION=ignored mise -C "$root" run package "$family" "$payload" --version "$VERSION"
+	else
+		mise -C "$root" run package -- "$family" "$payload"
+	fi
+	mise -C "$root" run deploy -- "$family" --path "$card" "$payload"
 	python3 - "$root" "$work" "$family" "$card" <<'PY'
 import io
 import os
@@ -75,6 +80,7 @@ refuse() {
 
 package=$root/tools/package.sh
 deploy=$root/tools/deploy.sh
+refuse mise -C "$root" run deploy tg5040 "$payload"
 refuse sh "$package" ../tg5040 "$payload"
 ln -s "$payload" "$work/link"
 refuse sh "$package" tg5040 "$work/link/"

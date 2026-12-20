@@ -3,6 +3,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+case ${1:-build} in
+build | check) mode=${1:-build} ;;
+*)
+	echo 'Usage: tools/build.sh [build|check]' >&2; exit 2
+	;;
+esac
+
 out=$PWD/target/brick
 target=aarch64-unknown-linux-gnu
 digest=e8ccd1d9356b796125406b7c8ac76e78ee08e5641b52ce8dec498fba89a908b8
@@ -34,10 +41,14 @@ export PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu="$sysroot"
 export PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu="$sysroot/usr/lib/pkgconfig"
 export PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=''
 
+set -- --locked --release --target "$target" --target-dir "$out/cargo" -p shui
+if [ "$mode" = check ]; then
+	exec cargo clippy "$@" --all-targets -- -D warnings
+fi
+
 # Keep GCC's startup files but use LLD: the SDK's ld rejects Rust's AArch64 notes.
 ln -sf "$(rustc --print target-libdir)/../bin/rust-lld" "$out/linker/ld"
-cargo rustc --locked --release --target "$target" --target-dir "$out/cargo" \
-	-p shui --bin shui -- -C "link-arg=-B$out/linker" -C strip=symbols
+cargo rustc "$@" --bin shui -- -C "link-arg=-B$out/linker" -C strip=symbols
 cp "$out/cargo/$target/release/shui" dist/shui
 ln -sfn "$sysroot" "$out/sysroot"
 echo dist/shui

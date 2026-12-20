@@ -1,67 +1,138 @@
 [tools]
-rust = "1.99.0"
 python = "3.12"
 shellcheck = "0.12.0"
 shfmt = "3.15.0"
+"aqua:rhysd/actionlint" = "1.7.12"
 
+[tools.rust]
+version = "1.99.0"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-unknown-linux-gnu"]
+
+# Everyday host commands. No SDK, Docker, display or card required.
+[tasks.build]
+description = "Build host shui and compose both boot scripts"
+depends = ["compose"]
+run = "cargo build --locked --workspace"
+
+[tasks.test]
+description = "Run all headless tests, including both isolated boot matrices"
+depends = [
+  "boot:test",
+  "boot:busybox",
+  "discover:test",
+  "package:test",
+  "shui:test",
+]
+
+[tasks.fmt]
+description = "Format Rust, shell and mise.toml in place"
+run = [
+  "cargo fmt --all",
+  "shfmt -w tools boot platforms payload tests",
+  "mise fmt",
+]
+
+[tasks."fmt:check"]
+description = "Check formatting without changing files"
+run = [
+  "cargo fmt --all --check",
+  "shfmt -d tools boot platforms payload tests",
+  "mise fmt --check",
+]
+
+[tasks.lint]
+description = "Validate mise tasks, GitHub Actions, shell and Rust"
+run = [
+  "mise tasks validate",
+  "actionlint",
+  { task = "lint:shell" },
+  "cargo clippy --locked --workspace --all-targets -- -D warnings",
+]
+
+[tasks."lint:shell"]
+description = "ShellCheck tools, tests, launcher and freshly composed boot scripts"
+shell = "sh -eu -c"
+run = '''
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tools/compose.sh "$work" >/dev/null
+shellcheck "$work"/boot-*.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
+'''
+
+[tasks.check]
+description = "Check formatting, lint, build and test on the host"
+depends = ["fmt:check", "lint"]
+run = [{ task = "build" }, { task = "test" }]
+
+[tasks.ci]
+description = "Run the host checks, AArch64 Clippy and QEMU smoke test"
+run = [{ task = "check" }, { task = "shui:check" }, { task = "shui:smoke" }]
+
+# Device scripts only run inside their test sandboxes.
 [tasks.compose]
-description = "Compose one standalone device script per family"
+description = "Write a standalone dist/boot-<family>.sh per family"
 run = "tools/compose.sh"
 
 [tasks."boot:test"]
-description = "Exercise the boot scripts in isolated Bubblewrap filesystems"
+description = "Test boot in Bubblewrap with host tools [FAMILY]"
 run = "tests/run-boot.sh"
 
 [tasks."boot:busybox"]
-description = "Exercise both families with BusyBox sh, tar, gzip and strings in Bubblewrap"
+description = "Test boot in Bubblewrap with BusyBox ash and tar [FAMILY]"
 run = "tests/run-boot.sh --busybox"
 
 [tasks."discover:test"]
+description = "Test read-only firmware discovery against isolated fixtures"
 run = "tests/test-discover.sh"
 
-[tasks."docker:test"]
-description = "Test a packaged Brick release offline with BusyBox, QEMU and the SDK runtime"
-depends = ["shui:build"]
-run = "tools/test-docker.sh"
-
 [tasks."package:test"]
+description = "Check release ZIPs and deployment to temporary cards"
 run = "tests/test-package.sh"
 
-[tasks.fmt]
-run = ["shfmt -w tools boot platforms payload tests", "cargo fmt --all"]
-
-[tasks."fmt:check"]
-run = ["shfmt -d tools boot platforms payload tests", "cargo fmt --all --check"]
-
-[tasks.lint]
-depends = ["compose"]
-run = [
-    "shellcheck dist/boot-*.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh",
-    "cargo clippy --locked --workspace --all-targets -- -D warnings",
-]
-
-[tasks.check]
-description = "Check formatting, lint, test the shell and Rust workspace"
-depends = ["fmt:check", "lint", "boot:test", "boot:busybox", "discover:test", "package:test"]
+[tasks."shui:test"]
+description = "Run Rust unit and headless CLI tests"
 run = "cargo test --locked --workspace"
 
 [tasks."shui:run"]
-description = "Run shui on the development host"
+alias = "run"
+raw_args = true
+description = "Run host shui (pass --help for screen commands)"
 run = "cargo run --locked --quiet --bin shui --"
 
+# Opt-in target builds and release checks.
+[tasks."shui:check"]
+description = "Lint AArch64 shui against the Brick SDK"
+run = "tools/build.sh check"
+
 [tasks."shui:build"]
-description = "Cross-compile shui for the Brick"
+description = "Cross-compile shui for the Brick into dist/shui"
 run = "tools/build.sh"
 
 [tasks."shui:smoke"]
-description = "Build and smoke-test the ARM binary under QEMU"
+description = "Build and test ARM shui under QEMU without a display"
 depends = ["shui:build"]
 run = "tools/smoke.sh"
 
+[tasks."docker:test"]
+description = "Test a packaged Brick release in Docker using the sibling ARM build"
+depends = ["shui:build"]
+run = "tools/test-docker.sh"
+
 [tasks.package]
-description = "Build a release zip: FAMILY [PAYLOAD_DIR]"
-run = "tools/package.sh"
+description = "Package an existing ARM build as a release ZIP"
+usage = '''
+arg "<family>" help="Device family: tg5040 or rg35xxplus"
+arg "[payload]" help="Directory containing retroflux-brick and optional lib/" default="../retroflux/target/brick"
+flag "--version <version>" help="Release version" env="VERSION" default="dev"
+'''
+run = 'VERSION="${usage_version?}" tools/package.sh "${usage_family?}" "${usage_payload?}"'
 
 [tasks.deploy]
-description = "Copy an uncompressed development build: FAMILY --path CARD_ROOT [PAYLOAD_DIR]"
-run = "tools/deploy.sh"
+description = "Copy an uncompressed development build to an explicit card directory"
+usage = '''
+arg "<family>" help="Device family: tg5040 or rg35xxplus"
+arg "[payload]" help="Directory containing retroflux-brick and optional lib/" default="../retroflux/target/brick"
+flag "--path <path>" help="Existing destination directory (writes files)" required=#true
+'''
+run = 'tools/deploy.sh "${usage_family?}" --path "${usage_path?}" "${usage_payload?}"'

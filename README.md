@@ -4,22 +4,34 @@ The boot and update tools around [Retroflux](https://github.com/nchapman/retrofl
 
 **Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-brick` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
-## Run the checks
+## Development
 
-Use Linux with [mise](https://mise.jdx.dev/), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces. Keep a `retroflux` checkout next to this directory: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a compatible revision.
+Use Linux with [mise](https://mise.jdx.dev/) (CI uses 2026.12.12), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces. Keep a `retroflux` checkout next to this directory: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a compatible revision.
 
 ```sh
 mise install
+mise tasks
 mise run check
 ```
 
-This runs formatting checks, ShellCheck, Clippy, Rust tests, discovery, package and deployment tests, and both boot simulations with host tools and BusyBox. To test just the Brick: `mise run boot:busybox -- tg5040`. Set `BUSYBOX=/path/to/busybox` if it's not on PATH or at `/usr/lib/initcpio/busybox`.
+`check` is the everyday gate. It needs no display, Docker, device SDK or card. Mise manages Rust (including rustfmt, Clippy and the AArch64 target), Python, shfmt, ShellCheck and actionlint.
+
+| Command | What it does |
+| --- | --- |
+| `mise run build` | Build host `shui` and compose both `dist/boot-*.sh` scripts |
+| `mise run fmt` | Format Rust, shell and `mise.toml` in place; use `fmt:check` for a dry run |
+| `mise run lint` | Validate tasks, GitHub Actions workflows, shell scripts and Rust |
+| `mise run test` | Run all headless Rust, boot, discovery, package and deploy tests |
+| `mise run check` | Check formatting, lint, build and test |
+| `mise run ci` | Run `check`, then cross-lint and smoke-test ARM shui under QEMU |
+
+To focus on one family, run `mise run boot:test -- tg5040` with host tools or `mise run boot:busybox -- rg35xxplus` with BusyBox. Set `BUSYBOX=/path/to/busybox` if it's not on PATH or at `/usr/lib/initcpio/busybox`.
 
 **Never run generated boot scripts directly on a host.** They can mount cards, replace firmware launchers and request poweroff. The test harness runs them only in a private Bubblewrap namespace with fake firmware and stubbed commands. If the sandbox is unavailable, the tests fail rather than running on the host. Don't use `sudo` to work around a failure.
 
 ## Test a Brick release in Docker
 
-On x86-64 Linux, use a local Docker Engine, `qemu-aarch64` and the Rust `aarch64-unknown-linux-gnu` target. Build the sibling frontend with `--device` support (commit `d8c2310` or later) before testing:
+On x86-64 Linux, use a local Docker Engine and `qemu-aarch64`. Build the sibling frontend with `--device` support (commit `d8c2310` or later) before testing:
 
 ```sh
 (cd ../retroflux && mise run brick:build)
@@ -33,6 +45,7 @@ The image starts from scratch with native BusyBox and QEMU, not a firmware dump 
 ## Try shui
 
 ```sh
+mise run shui:run --help
 mise run shui:run -- message 'Update failed' --subtext 'Keeping the previous version.' --confirm OK
 printf 'app=Retroflux\nstock=Stock launcher\n' | mise run shui:run -- list --title 'Start'
 mise run shui:run -- --headless progress Test -- printf '%s\n' 'one argument'
@@ -42,14 +55,14 @@ The desktop window uses GLES 2. Use ↑/↓ to move, Z to confirm, X to cancel a
 
 ## Build and inspect a package
 
-On x86-64 Linux, install the Rust `aarch64-unknown-linux-gnu` target and `qemu-aarch64`. The build reuses the matching SDK from `../retroflux/target/brick/` or extracts it from a digest-pinned Docker image without running the image.
+For `ci` and `shui:smoke`, install `qemu-aarch64` on x86-64 Linux. The build reuses the matching SDK from `../retroflux/target/brick/` or extracts it from a digest-pinned Docker image without running the image.
 
 ```sh
 mise run shui:smoke
-VERSION=dev mise run package -- tg5040 ../retroflux/target/brick
+mise run package tg5040 --version dev
 ```
 
-The smoke test builds `dist/shui` and checks it under QEMU. Packaging takes just `retroflux-brick` and optional `lib/` from the payload directory. `dist/retroflux-dev-tg5040.zip` contains the stock firmware handoff, `Retroflux.tar.gz` and instructions. To inspect an uncompressed development tree, use `mise run deploy -- tg5040 --path "$empty_directory"` with an existing empty scratch directory. This writes files there; it does not mount or format a card.
+The smoke test builds `dist/shui` and checks it under QEMU. Packaging takes just `retroflux-brick` and optional `lib/` from the payload directory (default `../retroflux/target/brick`). `--version` overrides `VERSION`, which defaults to `dev`. See `mise run package --help` and `mise run deploy --help` for options. `dist/retroflux-dev-tg5040.zip` contains the stock firmware handoff, `Retroflux.tar.gz` and instructions. To inspect an uncompressed development tree, use `mise run deploy -- tg5040 --path "$empty_directory"` with an existing empty scratch directory. This writes files there; it does not mount or format a card.
 
 Only use trusted builds and cards: the archive contains executable code, and the family marker prevents mix-ups, not tampering. First install is silent because shui arrives inside the archive. Updates stage a replacement beside `.retroflux/<family>` and leave `Roms`, `Bios`, `Saves` and `.userdata` outside the swap. A previous system is retained until the updated frontend reports its first presentation and exits. Without that signal the previous system is restored for next boot. Boot logs are in `.userdata/<family>/logs/`.
 
