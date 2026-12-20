@@ -90,9 +90,8 @@ helper, relaunch the menu, force a framebuffer mode or use the
   `HandlePowerKey=ignore`. The UI contains low-battery shutdown messages and
   references the vendor power script, which defers to `/mnt/mod/ctrl/pwr_new.sh`.
   That script distinguishes the UI, RetroArch and other processes. The app
-  helper references power keys, voltage, brightness, volume and poweroff.
-  These strings don't prove which protections run outside the menu. No
-  `volumeCtrl.dge` process was running at the menu.
+  helper has [its own shutdown paths](#open-power-during-an-apps-session).
+  No `volumeCtrl.dge` process was running at the menu.
 - **Video:** the menu held `/dev/fb0`, `/dev/disp` and `/dev/ion`. HDMI was
   disconnected. `fb0` advertised 640×480 and 1280×1024 modes; virtual size
   was 1280×1024 at 16 bpp. The saved `/mnt/mod/ctrl/configs/fb.cfg` begins with
@@ -193,21 +192,58 @@ Two findings belong to the shared frontend, not the shell:
 
 ## Open: Power during an Apps session
 
-The launcher never requests shutdown. The menu's `pwr_new.sh` delegates to
-`/mnt/mod/ctrl/pwr_new.sh`. With the observed `power.key=2` and HDMI
-disconnected, that script checks for a button chord. When none of its known
-frontends are running, even the chord branch selects `sleep_down`. This does
-**not** establish that a power press in Apps reaches this script. The stock
-`volumeCtrl.dge` helper opens the power key and contains a `poweroff` string;
-that alone doesn't show whether it initiated this shutdown.
+**Target real suspend, not screen blanking.** This kernel advertises
+`freeze mem` in `/sys/power/state`, with no `mem_sleep` selector or
+`relative_sleep_states` boot argument. Under the [Linux 4.9 ABI](https://github.com/torvalds/linux/blob/v4.9/Documentation/power/states.txt),
+`freeze` is suspend-to-idle and `mem` is suspend-to-RAM. The PMIC's
+`power/wakeup` is enabled and its power-key device tree node specifies both
+wake edges. These are encouraging signs, not proof that this board enters a
+low-power state or wakes reliably. In contrast, [LessUI's `PWR_fauxSleep`](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/all/common/api.c#L3206-L3241)
+keeps userspace running and polls for wake every 200 ms.
 
-Keep the vendor helper and the trial deadline in place. Before changing either:
+**Stock menu.** `/mnt/vendor/ctrl/pwr_new.sh` delegates to
+`/mnt/mod/ctrl/pwr_new.sh`. Its `sleep_down` writes `mem` to `/sys/power/state`.
+With `power.key=2` and HDMI disconnected, a plain press selects sleep after a
+chord check. The chord can instead shut down a recognized frontend such as
+`dmenu.bin`. Don't treat this script as an unconditional suspend command.
 
-1. With a backed-up card and no game running, compare a short press in the
-   stock menu, Clock and the Retroflux library. Record boot ID before and
-   after wake to distinguish suspend from reboot. Check which helper handles
-   the event and whether the app gets time to exit. Don't test during a save.
-2. Verify normal MENU exit, low-battery handling and safe shutdown outside the
-   stock menu before attempting a TF1 override. Test recovery and TF2 separately
-   on backed-up cards. Compare the launcher and helpers with a verified vendor
-   image before generalizing to other builds.
+**Apps.** The menu exits before the app starts, logind ignores Power and the
+Retroflux launcher requests neither suspend nor shutdown. The Apps helper
+`/mnt/mod/ctrl/volumeCtrl.dge` matches `/usr/bin/volumeCtrl.dge` (SHA-256
+`3b42a538005999346d9cd8777f164cf57d2cebe352c3cbdc76f62208e410910b`).
+Static inspection of this ARM Thumb build shows:
+
+- The helper opens `event0` (here `axp2202-pek`, advertising only
+  `KEY_POWER`, code 116). Press records a timestamp and sets a held flag;
+  release clears it (`0x11a3a`–`0x11a96`). No short-release path to the
+  menu script or kernel suspend was found.
+- The main loop checks for a hold **over 2000 ms** using `gettimeofday`
+  and requests `poweroff` (reason 1, `0x111be`–`0x11212`). This could explain
+  the reported shutdown, but the press duration and cause weren't recorded.
+- The same loop checks `voltage_now` and USB `online` roughly once a second.
+  With USB offline, more than 20 consecutive readings at or below 3420 mV
+  after rounding down to 10 mV also request `poweroff` (reason 2,
+  `0x110f8`–`0x111bc`). This is not a live low-battery test.
+
+Keep the helper and trial deadline. If Apps lacks short-press sleep, have a
+session-scoped listener observe `axp2202-pek` **without grabbing it**. Act only
+on a matching short press and release, never on key-down: the helper's wall
+clock can advance across suspend while it still thinks Power is held. Verify
+it has processed release before suspending, discard wake events and require a
+fresh press. Leave long holds and low battery to the vendor. Don't enable this
+until we've checked for competing handlers and a safe resume path.
+
+### Attended verification, not yet run
+
+1. With a backed-up card and no game running, start at the stock menu. Compare
+   `/proc/sys/kernel/random/boot_id`, `/sys/kernel/debug/suspend_stats` and
+   kernel PM logs before and after a short tap and wake. A new boot ID means
+   reboot; an unchanged ID alone doesn't distinguish blanking from suspend.
+   Look for an increased `success` count and matching suspend/resume logs.
+   Measure idle drain separately before claiming power savings.
+2. If stock resumes reliably, repeat in Clock, then the Retroflux library.
+   Check the same process survives, wake doesn't immediately retrigger sleep,
+   and video, audio, input, volume and MENU exit still work. Don't test during
+   a save. Verify low-battery handling and safe shutdown before a TF1 override.
+   Test recovery and TF2 separately on backed-up cards. Compare the launcher
+   and helpers with a verified vendor image before generalizing to other builds.
