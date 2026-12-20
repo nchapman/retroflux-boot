@@ -1,0 +1,123 @@
+#!/bin/sh
+# Build a release zip, or prepare a fresh, uncompressed tree for deploy.sh.
+set -eu
+
+root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
+stage=
+if [ "${1-}" = --stage ]; then
+	stage=${2:?missing staging directory}
+	shift 2
+fi
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+	echo 'usage: tools/package.sh FAMILY [PAYLOAD_DIR]' >&2
+	exit 2
+fi
+family=$1
+case $family in
+'' | *[!a-zA-Z0-9_-]*)
+	echo 'invalid family' >&2; exit 2
+	;;
+esac
+facts=$root/platforms/$family/platform.sh
+if [ -L "$root/platforms" ] || [ -L "$root/platforms/$family" ] || [ -L "$facts" ] || [ ! -f "$facts" ]; then
+	echo "unknown or unsafe platform: $family" >&2
+	exit 1
+fi
+# Read only the packaging facts; never call a platform hook.
+# shellcheck disable=SC1090
+. "$facts"
+export PLATFORM SYSTEM_DIR ENTRY UPDATE_ARCHIVE HANDOFF_FILE HANDOFF_IN_ARCHIVE
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sh "$root/tools/compose.sh" "$work" >/dev/null
+python3 - "$root" "$work" "${2-$root/../retroflux/target/brick}" "$stage" <<'PY'
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+root, work, payload = map(Path, sys.argv[1:4])
+stage = sys.argv[4]
+family = os.environ['PLATFORM']
+handoff = os.environ['HANDOFF_FILE']
+extra = os.environ['HANDOFF_IN_ARCHIVE']
+archive = os.environ['UPDATE_ARCHIVE']
+version = os.getenv('VERSION', 'dev')
+if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]*', version):
+    sys.exit('invalid VERSION')
+
+
+def checked(path):
+    for part in (*reversed(path.parents), path):
+        if part.is_symlink():
+            sys.exit(f'refusing symlink: {part}')
+    return path
+
+
+def copy_file(src, dst, mode):
+    if not checked(src).is_file():
+        sys.exit(f'expected regular file: {src}')
+    shutil.copyfile(src, dst)
+    dst.chmod(mode)
+
+
+def copy_lib(src, dst):
+    if not checked(src).is_dir():
+        sys.exit(f'expected library directory: {src}')
+    dst.mkdir()
+    for item in src.iterdir():
+        if checked(item).is_dir():
+            copy_lib(item, dst / item.name)
+        else:
+            copy_file(item, dst / item.name, 0o644)
+
+
+card = checked(Path(stage)) if stage else work / 'card'
+card.mkdir()
+system = card / os.environ['SYSTEM_DIR']
+system.mkdir(parents=True)
+boot = work / f'boot-{family}.sh'
+(card / handoff).parent.mkdir(parents=True, exist_ok=True)
+copy_file(boot, card / handoff, 0o755)
+copy_file(boot, system / 'boot.sh', 0o755)
+if extra:
+    copy_file(boot, system / extra, 0o755)
+copy_file(root / 'payload/launch.sh', system / os.environ['ENTRY'], 0o755)
+copy_file(Path(os.getenv('SHUI', root / 'dist/shui')), system / 'shui', 0o755)
+copy_file(payload / 'retroflux-brick', system / 'retroflux-brick', 0o755)
+if checked(payload / 'lib').exists():
+    copy_lib(payload / 'lib', system / 'lib')
+(system / 'PLATFORM').write_text(family + '\n')
+(system / 'VERSION').write_text(version + '\n')
+if stage:
+    sys.exit(0)
+
+with tarfile.open(work / archive, 'w:gz') as tar:
+    for item in sorted(system.iterdir()):
+        tar.add(item, arcname=item.name)
+
+if extra:
+    instructions = f'Copy {handoff} to the TF1 root and {archive} to the TF2 root.'
+else:
+    instructions = f'Copy {handoff.split("/")[0]}/ and {archive} to the card root.'
+readme = f'Retroflux {version} ({family})\n{instructions}\nBoot the device. The first install is silent.\n'
+readme += '\n' + (root / 'LICENSE').read_text()
+readme += '\nInter Tight\n' + (root.parent / 'retroflux/crates/retroflux-ui/fonts/OFL.txt').read_text()
+
+out = checked(Path(os.getenv('DIST_DIR', root / 'dist')))
+out.mkdir(parents=True, exist_ok=True)
+target = checked(out / f'retroflux-{version}-{family}.zip')
+with tempfile.TemporaryDirectory(dir=out) as tmp:
+    release = Path(tmp) / target.name
+    with zipfile.ZipFile(release, 'w') as z:
+        z.write(card / handoff, handoff)
+        z.write(work / archive, archive)
+        z.writestr('README.txt', readme)
+    release.replace(target)
+print(target)
+PY

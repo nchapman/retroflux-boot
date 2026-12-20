@@ -1,0 +1,13 @@
+[package]
+name = "shui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+glow = "0.18"
+retroflux-ui = { path = "../../retroflux/crates/retroflux-ui", default-features = false, features = ["gles"] }
+sdl2 = "0.38"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,106 @@
+#!/bin/sh
+# Inspect release and deployment contents. Never run the composed boot scripts.
+set -eu
+
+root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+payload="$work/brick build"
+export SHUI="$work/stub shui" DIST_DIR="$work/releases" VERSION=1.2.3-test
+mkdir -p "$payload/lib/plugins" "$payload/sdk-unused"
+printf 'stub shui\n' >"$SHUI"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' >"$payload/retroflux-brick"
+printf 'stub library\n' >"$payload/lib/plugins/test.so"
+ln -s "$work" "$payload/sdk-unused/cache"
+sh "$root/tools/compose.sh" "$work/composed" >/dev/null
+
+for family in tg5040 rg35xxplus; do
+	card="$work/card $family"
+	mkdir -p "$card/Saves"
+	echo keep >"$card/Saves/game"
+	sh "$root/tools/package.sh" "$family" "$payload"
+	sh "$root/tools/deploy.sh" "$family" --path "$card" "$payload"
+	python3 - "$root" "$work" "$family" "$card" <<'PY'
+import io
+import os
+from pathlib import Path
+import stat
+import sys
+import tarfile
+import zipfile
+
+root, work, family, card = sys.argv[1:]
+boot = (Path(work) / 'composed' / f'boot-{family}.sh').read_bytes()
+handoff = 'trimui/app/MainUI' if family == 'tg5040' else 'dmenu.bin'
+expected = {
+    'PLATFORM': (family + '\n').encode(), 'VERSION': b'1.2.3-test\n',
+    'boot.sh': boot, 'launch.sh': (Path(root) / 'payload/launch.sh').read_bytes(),
+    'shui': b'stub shui\n', 'lib/plugins/test.so': b'stub library\n',
+    'retroflux-brick': (Path(work) / 'brick build/retroflux-brick').read_bytes(),
+}
+if family == 'rg35xxplus':
+    expected['dmenu.bin'] = boot
+release = Path(os.environ['DIST_DIR']) / f'retroflux-1.2.3-test-{family}.zip'
+with zipfile.ZipFile(release) as z:
+    assert sorted(z.namelist()) == sorted([handoff, 'Retroflux.tar.gz', 'README.txt'])
+    assert not any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist())
+    assert z.getinfo(handoff).external_attr >> 16 & 0o111
+    assert z.read(handoff) == boot
+    assert b'Retroflux.tar.gz' in z.read('README.txt')
+    with tarfile.open(fileobj=io.BytesIO(z.read('Retroflux.tar.gz')), mode='r:gz') as tar:
+        assert sorted(tar.getnames()) == sorted([*expected, 'lib', 'lib/plugins'])
+        for item in tar:
+            if item.name in expected:
+                assert item.isfile() and tar.extractfile(item).read() == expected[item.name]
+                if item.name not in ('PLATFORM', 'VERSION', 'lib/plugins/test.so'):
+                    assert item.mode & 0o111
+            else:
+                assert item.isdir()
+
+files = {handoff: boot, 'Saves/game': b'keep\n'}
+files.update({f'.retroflux/{family}/{name}': data for name, data in expected.items()})
+card = Path(card)
+assert not any(p.is_symlink() for p in card.rglob('*'))
+assert {str(p.relative_to(card)): p.read_bytes() for p in card.rglob('*') if p.is_file()} == files
+PY
+	[ "$("$card/.retroflux/$family/launch.sh")" = --device ]
+done
+
+refuse() {
+	if "$@" >"$work/output" 2>&1; then
+		echo "unexpected success: $*" >&2
+		exit 1
+	fi
+}
+
+package=$root/tools/package.sh
+deploy=$root/tools/deploy.sh
+refuse sh "$package" ../tg5040 "$payload"
+ln -s "$payload" "$work/link"
+refuse sh "$package" tg5040 "$work/link/"
+ln -s "$work" "$payload/lib/plugins/loop"
+refuse sh "$package" tg5040 "$payload"
+mv "$payload/lib" "$work/unused-lib"
+sh "$package" tg5040 "$payload" >/dev/null
+ln -s "$work/unused-lib" "$payload/lib"
+refuse sh "$package" tg5040 "$payload"
+unlink "$payload/lib"
+ln -s "$SHUI" "$work/linked-shui"
+refuse env SHUI="$work/linked-shui" sh "$package" tg5040 "$payload"
+refuse env VERSION=../bad sh "$package" tg5040 "$payload"
+mkdir "$work/outside" "$work/unsafe"
+ln -s "$work/outside" "$work/unsafe/trimui"
+refuse sh "$deploy" tg5040 --path "$work/unsafe" "$payload"
+[ ! -e "$work/unsafe/.retroflux" ]
+[ ! -e "$work/outside/app" ]
+refuse sh "$deploy" tg5040 --path "$work/unsafe/trimui" "$payload"
+echo keep >"$work/outside/file"
+ln -s "$work/outside/file" "$work/unsafe/dmenu.bin"
+refuse sh "$deploy" rg35xxplus --path "$work/unsafe" "$payload"
+[ "$(cat "$work/outside/file")" = keep ]
+refuse env DIST_DIR="$work/unsafe/trimui" sh "$package" tg5040 "$payload"
+mv "$payload/retroflux-brick" "$work/frontend"
+refuse sh "$package" tg5040 "$payload"
+ln -s "$work/frontend" "$payload/retroflux-brick"
+refuse sh "$package" tg5040 "$payload"
+echo 'package and deploy tests passed'

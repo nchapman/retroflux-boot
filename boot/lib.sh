@@ -1,0 +1,139 @@
+# shellcheck shell=sh
+# Shared by the composed BusyBox ash scripts. Hardware steps are best effort;
+# check each update operation explicitly rather than relying on set -e.
+
+log() {
+	echo "retroflux-boot: $*" >&2
+	if [ -n "${LOG_FILE:-}" ]; then
+		echo "$(date '+%H:%M:%S') $*" 2>/dev/null >>"$LOG_FILE"
+	fi
+}
+
+log_init() {
+	LOG_FILE=$LOGS_PATH/boot.log
+	mkdir -p "$LOGS_PATH" 2>/dev/null
+	echo "===== $(date '+%Y-%m-%d %H:%M:%S') $RETROFLUX_PLATFORM =====" 2>/dev/null >>"$LOG_FILE"
+}
+
+# A failed redirection skips the whole group. If the command did run, return
+# its status immediately: a nonzero exit must never cause a second launch.
+run_logged() {
+	output=$1
+	shift
+	if {
+		"$@"
+		status=$?
+	} >"$output" 2>&1; then
+		return "$status"
+	fi
+	log "cannot open $output; using console"
+	"$@"
+}
+
+# The update can replace the script on the card while this shell is reading it.
+run_from_ram() {
+	case $0 in /tmp/retroflux-boot.*) return ;; esac
+	ram=/tmp/retroflux-boot.$$
+	cp "$0" "$ram" || exit 1
+	exec sh "$ram" "$@"
+}
+
+try_run() {
+	command -v "$1" >/dev/null 2>&1 || return 0
+	"$@" >/dev/null 2>&1
+}
+
+sysfs() {
+	echo "$2" 2>/dev/null >"/sys/$1"
+}
+
+# No shui before the first install. During an update the old copy wraps tar
+# and propagates its exit status.
+with_progress() {
+	if [ -x "$SYSTEM/shui" ]; then
+		"$SYSTEM/shui" --fullscreen progress 'Updating Retroflux…' --subtext 'Do not power off' -- "$@"
+	else
+		"$@"
+	fi
+}
+
+update_fail() {
+	rm -rf "$STAGE"
+	if [ -d "$PREV" ] && [ ! -e "$SYSTEM" ]; then
+		mv "$PREV" "$SYSTEM" || log "could not restore $PREV"
+	fi
+	# Reject bad input once; keep valid updates for retry after storage errors.
+	if [ "${2:-}" = invalid ]; then rm -f "$ARCHIVE"; fi
+	log "update failed: $1"
+	if [ -x "$SYSTEM/shui" ]; then
+		"$SYSTEM/shui" --fullscreen message 'Update failed' --subtext "$1. Keeping the previous version." --confirm OK
+	fi
+	return 1
+}
+
+# Packages contain only regular files and directories. Check with the same
+# tar that will extract them, before it writes even a single member. This is
+# a format guard, not authentication: an accepted payload runs as root.
+check_archive() {
+	listing=$(LC_ALL=C tar -tvzf "$ARCHIVE") || return 1
+	while IFS= read -r member; do
+		case $member in
+		-* | d*) ;;
+		*) return 1 ;;
+		esac
+		# BusyBox can print hard links as regular files with a link suffix.
+		case $member in
+		*' link to '* | *' -> '* | *' /'* | *' ../'* | *'/../'* | *'/..' | *' ..') return 1 ;;
+		esac
+	done <<EOF
+$listing
+EOF
+}
+
+complete_payload() {
+	for file in "$ENTRY" retroflux-brick shui boot.sh; do
+		[ -f "$STAGE/$file" ] && [ -x "$STAGE/$file" ] || return 1
+	done
+	[ -s "$STAGE/VERSION" ] || return 1
+	[ -z "$HANDOFF_IN_ARCHIVE" ] || cmp -s "$STAGE/boot.sh" "$STAGE/$HANDOFF_IN_ARCHIVE"
+}
+
+apply_update() {
+	ARCHIVE=$STORAGE/$UPDATE_ARCHIVE
+	STAGE=$SYSTEM.stage
+	PREV=$SYSTEM.prev
+	log "installing $ARCHIVE"
+
+	if ! rm -rf "$STAGE" || ! mkdir -p "$STAGE"; then
+		update_fail 'Cannot create staging directory'
+		return
+	fi
+	if ! check_archive; then
+		update_fail 'Invalid archive' invalid
+		return
+	fi
+	if ! with_progress tar -xzf "$ARCHIVE" -C "$STAGE"; then
+		update_fail 'Cannot extract archive'
+		return
+	fi
+	if [ "$(cat "$STAGE/PLATFORM" 2>/dev/null)" != "$PLATFORM" ]; then
+		update_fail 'Archive is for another device' invalid
+		return
+	fi
+	if ! complete_payload; then
+		update_fail 'Archive is incomplete' invalid
+		return
+	fi
+	if ! rm -rf "$PREV" || { [ -e "$SYSTEM" ] && ! mv "$SYSTEM" "$PREV"; }; then
+		update_fail 'Cannot back up current system'
+		return
+	fi
+	if ! mv "$STAGE" "$SYSTEM"; then
+		update_fail 'Cannot activate update'
+		return
+	fi
+	sync
+	rm -f "$ARCHIVE"
+	rm -rf "$PREV"
+	log 'installation complete'
+}
