@@ -192,13 +192,29 @@ Two findings belong to the shared frontend, not the shell:
 
 ## Open: Power during an Apps session
 
-**Target real suspend, not screen blanking.** This kernel advertises
+**A short Power press suspended the stock menu, but not Clock or Retroflux.**
+We compared `/sys/kernel/debug/suspend_stats` and kernel logs before and after
+one attended test in each context. `/proc/sys/kernel/random/boot_id` stayed
+the same throughout.
+
+| Foreground | Successful suspends | Failed suspends | Result |
+| --- | --- | --- | --- |
+| Stock menu | 0 → 1 | 0 | Woke on the next tap; menu PID changed between snapshots |
+| Bundled Clock | 1 → 1 | 0 | No visible change; same app and volume helper PIDs |
+| Retroflux library, no game | 1 → 1 | 0 | No visible change; same app and volume helper PIDs |
+
+The kernel logged `PM: Suspending system (mem)`, `Suspended for 12.351 seconds`
+and `PM: suspend exit` for the menu test. Neither app produced a new suspend
+entry, even though each app and its volume helper had the power key open.
+This confirms one real suspend/resume while charging, not app resume, wake
+reliability or battery savings.
+
+This kernel advertises
 `freeze mem` in `/sys/power/state`, with no `mem_sleep` selector or
 `relative_sleep_states` boot argument. Under the [Linux 4.9 ABI](https://github.com/torvalds/linux/blob/v4.9/Documentation/power/states.txt),
 `freeze` is suspend-to-idle and `mem` is suspend-to-RAM. The PMIC's
 `power/wakeup` is enabled and its power-key device tree node specifies both
-wake edges. These are encouraging signs, not proof that this board enters a
-low-power state or wakes reliably. In contrast, [LessUI's `PWR_fauxSleep`](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/all/common/api.c#L3206-L3241)
+wake edges. In contrast, [LessUI's `PWR_fauxSleep`](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/all/common/api.c#L3206-L3241)
 keeps userspace running and polls for wake every 200 ms.
 
 **Stock menu.** `/mnt/vendor/ctrl/pwr_new.sh` delegates to
@@ -225,25 +241,20 @@ Static inspection of this ARM Thumb build shows:
   after rounding down to 10 mV also request `poweroff` (reason 2,
   `0x110f8`–`0x111bc`). This is not a live low-battery test.
 
-Keep the helper and trial deadline. If Apps lacks short-press sleep, have a
-session-scoped listener observe `axp2202-pek` **without grabbing it**. Act only
+### Proposed Apps handling, not enabled
+
+Keep the helper and trial deadline. A session-scoped listener could observe
+`axp2202-pek` **without grabbing it**. Act only
 on a matching short press and release, never on key-down: the helper's wall
 clock can advance across suspend while it still thinks Power is held. Verify
 it has processed release before suspending, discard wake events and require a
 fresh press. Leave long holds and low battery to the vendor. Don't enable this
 until we've checked for competing handlers and a safe resume path.
 
-### Attended verification, not yet run
-
-1. With a backed-up card and no game running, start at the stock menu. Compare
-   `/proc/sys/kernel/random/boot_id`, `/sys/kernel/debug/suspend_stats` and
-   kernel PM logs before and after a short tap and wake. A new boot ID means
-   reboot; an unchanged ID alone doesn't distinguish blanking from suspend.
-   Look for an increased `success` count and matching suspend/resume logs.
-   Measure idle drain separately before claiming power savings.
-2. If stock resumes reliably, repeat in Clock, then the Retroflux library.
-   Check the same process survives, wake doesn't immediately retrigger sleep,
-   and video, audio, input, volume and MENU exit still work. Don't test during
-   a save. Verify low-battery handling and safe shutdown before a TF1 override.
-   Test recovery and TF2 separately on backed-up cards. Compare the launcher
-   and helpers with a verified vendor image before generalizing to other builds.
+For an attended resume test, use a backed-up card with no game running. Check
+that the same Retroflux process survives a confirmed `mem` cycle, wake doesn't
+immediately retrigger sleep, and video, input, volume and MENU exit still work.
+Check audio separately. Don't test during a save. Verify low-battery handling
+and safe shutdown before a TF1 override. Test recovery and TF2 separately on
+backed-up cards. Compare the launcher and helpers with a verified vendor image
+before generalizing to other builds.
