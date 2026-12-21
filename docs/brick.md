@@ -88,10 +88,38 @@ The Brick's early hook also runs **before** the vendor UI helpers, unlike an
 app launched from MainUI. A working MainUI shortcut may not exist at the hook.
 
 With stock MainUI running, both `keymon` and MainUI held `axp2202-pek`
-(`event1` on this boot). `trimui_osdd` held the virtual controller and
-`trimui_inputd` held `/dev/uinput`. An open descriptor doesn't establish who
-requests sleep, handles a long hold or protects a low battery. Don't assume the
-Anbernic event number, key mapping, hold threshold or helper applies here.
+(`event1` on this boot, advertising only `KEY_POWER`, code 116). `trimui_osdd`
+held the virtual controller and `trimui_inputd` held `/dev/uinput`. The PMIC's
+`power/wakeup` was enabled and its power-key device tree node specified both
+wake edges. `/sys/kernel/debug/suspend_stats` was readable with zero successes
+and zero failures on this boot. No debug mount or settings change was needed.
+
+### Stock `keymon`: screen off first, kernel suspend later
+
+`/usr/trimui/features.json` set `suspend` to 1. Static inspection of the running
+build of `/usr/trimui/bin/keymon` (SHA-256
+`d8a66000b03027d16230692e9fb522b737b04887ed629ea63b7a496d1143b892`)
+shows two distinct stages. These are code paths, not measured timings:
+
+1. **Short release.** The handler checks for a press under 1500 ms. From the
+   awake state it can turn off the LCD, take down Wi-Fi and create
+   `/tmp/system_suspend`. Another short press can reverse this without a
+   kernel sleep (`0x404624`–`0x4046a0`, `0x404c48`–`0x404e18`).
+2. **Delayed suspend.** A worker checks roughly once per second. In the
+   LCD-off state, with `/tmp/stay_alive` absent and more than 10,000 ms
+   elapsed, it prepares the radios, creates `/tmp/system_suspended_once` and
+   requests `mem` through `/sys/power/state`. It creates
+   `/tmp/wakeup_from_suspend` after the request returns (`0x403270`–`0x4035f0`).
+   None of these files proves kernel success. Don't create or remove them.
+
+The LCD-off path stops `udhcpc`. Both wake paths can restart Wi-Fi and request
+another DHCP lease (`0x4028a0`, `0x402138`, `0x403704`, `0x404e08`). SSH can
+drop even without kernel suspend. Check the current address on the handheld
+before reconnecting; an address change alone doesn't tell us why it changed.
+
+Stock `keymon` is the first candidate to evaluate, not a service to start
+blindly alongside a custom listener. Check its dependencies and long-press
+and low-battery behavior before deciding what to run at the early hook.
 
 LessUI is a comparison, not evidence of stock behavior. At `0a55d5c1`, its
 [tg5040 startup](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/all/paks/LessUI/platforms/tg5040/init.sh#L66-L92)
@@ -102,14 +130,14 @@ sets brightness to zero. Neither establishes a need to emulate sleep.
 
 ### Next checks, not yet run
 
-1. **Read-only first.** Trace the stock sleep and shutdown paths in the vendor
-   scripts and helpers. Identify the power input by name and capabilities,
-   check wake sources, and see which readers persist in a bundled app. Check
-   whether kernel PM logs and `/sys/kernel/debug/suspend_stats` are available
-   without changing the system. Don't start, stop or duplicate helpers.
-2. **Attended, with permission.** Compare one short tap in MainUI and a bundled
-   app with no game running. Record charging state, boot ID, process IDs and
-   suspend counters before and after. Look for `mem` entry, time suspended and
+1. **Read-only first.** Compare running helpers, input readers and the presence
+   of `/tmp/stay_alive` in MainUI and a bundled app. Don't start, stop or
+   duplicate helpers.
+2. **Attended, with permission.** Start in MainUI with no game running. After
+   a short tap, allow 20–30 seconds with the screen dark before tapping to wake
+   so the worker has time to request `mem`. If successful, compare a bundled
+   app. Record charging state, boot ID, process IDs and suspend counters before
+   and after each test. Look for `mem` entry, time suspended and
    resume in kernel logs. A new boot ID means reboot; an unchanged ID, dark
    screen or SSH disconnect alone doesn't prove suspend. If wake fails or the
    device powers off, stop. Don't test a long hold or drain the battery.
