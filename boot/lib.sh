@@ -102,7 +102,7 @@ EOF
 }
 
 complete_payload() {
-	for file in "$ENTRY" retroflux-brick shui boot.sh; do
+	for file in "$ENTRY" retroflux-handheld shui boot.sh; do
 		[ -f "$STAGE/$file" ] && [ -x "$STAGE/$file" ] || return 1
 	done
 	[ -s "$STAGE/VERSION" ] || return 1

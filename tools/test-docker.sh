@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 umask 022
 
 sysroot=$PWD/target/brick/sysroot
-if [ ! -x dist/shui ] || [ ! -d "$sysroot" ] || [ ! -x ../retroflux/target/brick/retroflux-brick ]; then
-	echo 'Build shui and the sibling retroflux-brick before running the Docker test' >&2
+if [ ! -x dist/shui ] || [ ! -d "$sysroot" ] || [ ! -x ../retroflux/target/brick/retroflux-handheld ]; then
+	echo 'Build shui and the sibling retroflux-handheld before running the Docker test' >&2
 	exit 1
 fi
 busybox=${BUSYBOX:-$(command -v busybox || echo /usr/lib/initcpio/busybox)}
@@ -59,11 +59,11 @@ done
 
 # Keep the private zip outside the build context and send it only to the container.
 DIST_DIR=$work VERSION=dev SHUI=$PWD/dist/shui tools/package.sh tg5040
-image=retroflux-brick-test:${work##*/}
+image=retroflux-boot-test:${work##*/}
 docker build --network=none --pull=false -q -t "$image" "$context"
 trap 'rm -rf "$work"; docker image rm --no-prune "$image" >/dev/null' EXIT
 docker run --rm -i --pull=never --network none --cap-drop ALL \
 	--security-opt no-new-privileges --read-only --user 65534:65534 \
 	--tmpfs /tmp:rw,nosuid,nodev,noexec,mode=1777,size=128m \
 	--tmpfs /mnt/SDCARD:rw,nosuid,nodev,exec,mode=1777,size=128m \
-	"$image" <"$work/retroflux-dev-tg5040.zip"
+	"$image" <"$work/retroflux-boot-dev-tg5040.zip"

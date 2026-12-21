@@ -88,7 +88,7 @@ copy_file(boot, system / 'boot.sh', 0o755)
 copy_file(boot, system / entry_name, 0o755)
 copy_file(root / 'payload/launch.sh', system / os.environ['ENTRY'], 0o755)
 copy_file(Path(os.getenv('SHUI', root / 'dist/shui')), system / 'shui', 0o755)
-copy_file(payload / 'retroflux-brick', system / 'retroflux-brick', 0o755)
+copy_file(payload / 'retroflux-handheld', system / 'retroflux-handheld', 0o755)
 if checked(payload / 'lib').exists():
     copy_lib(payload / 'lib', system / 'lib')
 (system / 'PLATFORM').write_text(family + '\n')
@@ -106,15 +106,17 @@ else:
     instructions = (
         f'Experimental: stock TrimUI Brick firmware 1.1.1. Copy {handoff} to the same path on the card '
         f'and {archive} to the card root. Keep other startup scripts intact.\n'
-        f'For updates copy only {archive}. Remove {handoff} to disable Retroflux.'
+        f'For later updates copy only {archive}. Remove {handoff} to disable Retroflux Boot.'
     )
-readme = f'Retroflux {version} ({family})\n{instructions}\nBoot the device. The first install is silent.\n'
+readme = f'Retroflux Boot {version} ({family})\n{instructions}\n'
+readme += f'Upgrading from a build with the old frontend name? Copy both {handoff} and {archive} from this ZIP.\n'
+readme += 'Boot the device. The first install is silent.\n'
 readme += '\n' + (root / 'LICENSE').read_text()
 readme += '\nInter Tight\n' + (root.parent / 'retroflux/crates/retroflux-ui/fonts/OFL.txt').read_text()
 
 out = checked(Path(os.getenv('DIST_DIR', root / 'dist')))
 out.mkdir(parents=True, exist_ok=True)
-target = checked(out / f'retroflux-{version}-{family}.zip')
+target = checked(out / f'retroflux-boot-{version}-{family}.zip')
 with tempfile.TemporaryDirectory(dir=out) as tmp:
     release = Path(tmp) / target.name
     with zipfile.ZipFile(release, 'w') as z:

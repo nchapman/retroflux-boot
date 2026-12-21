@@ -108,7 +108,7 @@ The menu is **32-bit ARM** using SDL 1.2. That doesn't force a 32-bit port:
 the AArch64 loader, ALSA, SDL2, EGL and GLESv2 libraries are installed.
 Both `/usr/lib` and `/usr/lib/aarch64-linux-gnu` have AArch64 SDL2 builds
 with Mali framebuffer driver strings. Both exported all 33 distinct SDL
-symbols imported by the local `shui` and `retroflux-brick` builds combined.
+symbols imported by the local `shui` and `retroflux-handheld` builds combined.
 However, `/usr/lib` EGL and GLESv2 depend directly on `libmali.so.0`, while
 the multiarch copies use `libGLdispatch`. Clock had `/dev/fb0` and
 `/dev/mali0` open and mapped `/usr/lib/libSDL2-2.0.so.0.12.0`,
@@ -137,17 +137,20 @@ saving progress.
 
 The [trial launcher](../platforms/anbernic/Retroflux.sh) uses the same SDL
 host as the Brick but requires a different ALSA link. Follow the RG40XX V
-runtime instructions in the sibling checkout's `docs/brick.md`, then run
-`mise run rg40xxv:build` there. Install these files on TF1:
+runtime instructions in the sibling checkout's `docs/handheld.md`, then run
+`mise run handheld:build -- rg40xxv` there. Install these files on TF1:
 
 | Source | Destination relative to `/mnt/mmc` |
 | --- | --- |
-| `../retroflux/target/rg40xxv/retroflux` | `.retroflux/rg40xxv-trial/retroflux` |
+| `../retroflux/target/rg40xxv/retroflux-handheld` | `.retroflux/rg40xxv-trial/retroflux-handheld` |
 | Your Game Boy sample (not included) | `.retroflux/rg40xxv-trial/Roms/Tobu Tobu Girl.gb` |
 | `platforms/anbernic/Retroflux.sh` | `Roms/APPS/Retroflux.sh` |
 
-Use an empty trial directory and install the menu entry last. No `dmenu.bin`,
-update archive or extra libraries are needed. The trial uses its own `Roms`,
+For a fresh trial, use an empty directory and install the menu entry last.
+For an existing trial, update the executable and launcher together. The new
+launcher expects `retroflux-handheld`. Keep the trial's saves and library.
+
+No `dmenu.bin`, update archive or extra libraries are needed. The trial uses its own `Roms`,
 `.userdata` and `Saves` under that directory. The built-in Game Boy core
 runs `.gb` and `.gbc` files directly. The sample filename is an example;
 the launcher doesn't add games. Start with the volume low. Each launch has a

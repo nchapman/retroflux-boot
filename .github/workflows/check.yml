@@ -9,11 +9,11 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: embedded
+        working-directory: retroflux-boot
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          path: embedded
+          path: retroflux-boot
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          working_directory: embedded
+          working_directory: retroflux-boot
           version: '2026.12.12'
           cache: false
       - name: Install Linux dependencies

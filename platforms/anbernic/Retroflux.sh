@@ -3,7 +3,7 @@
 set -eu
 [ "$(cat /mnt/vendor/oem/board.ini)" = RG40xxV ] || exit 1
 root=/mnt/mmc/.retroflux/rg40xxv-trial
-[ -x "$root/retroflux" ] || exit 1
+[ -x "$root/retroflux-handheld" ] || exit 1
 exec >"$root/session.log" 2>&1
 printf 'Retroflux RG40XX V trial: %s\n' "$(date)"
 
@@ -25,6 +25,6 @@ mkdir -p Roms
 # Use the AArch64 Mali libraries observed in Clock. Don't change the helper's
 # 32-bit library path. Return even if buttons don't work on the first launch.
 status=0
-LD_LIBRARY_PATH=/usr/lib timeout -k 3s 180s ./retroflux --device || status=$?
+LD_LIBRARY_PATH=/usr/lib timeout -k 3s 180s ./retroflux-handheld --device || status=$?
 printf 'Retroflux exited: %s\n' "$status"
 exit "$status"

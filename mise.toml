@@ -123,7 +123,7 @@ run = "tools/test-docker.sh"
 description = "Package an existing ARM build as a release ZIP"
 usage = '''
 arg "<family>" help="Device family: tg5040 or rg35xxplus"
-arg "[payload]" help="Directory containing retroflux-brick and optional lib/" default="../retroflux/target/brick"
+arg "[payload]" help="Directory containing retroflux-handheld and optional lib/" default="../retroflux/target/brick"
 flag "--version <version>" help="Release version" env="VERSION" default="dev"
 '''
 run = 'VERSION="${usage_version?}" tools/package.sh "${usage_family?}" "${usage_payload?}"'
@@ -132,7 +132,7 @@ run = 'VERSION="${usage_version?}" tools/package.sh "${usage_family?}" "${usage_
 description = "Copy an uncompressed development build to an explicit card directory"
 usage = '''
 arg "<family>" help="Device family: tg5040 or rg35xxplus"
-arg "[payload]" help="Directory containing retroflux-brick and optional lib/" default="../retroflux/target/brick"
+arg "[payload]" help="Directory containing retroflux-handheld and optional lib/" default="../retroflux/target/brick"
 flag "--path <path>" help="Existing destination directory (writes files)" required=#true
 '''
 run = 'tools/deploy.sh "${usage_family?}" --path "${usage_path?}" "${usage_payload?}"'

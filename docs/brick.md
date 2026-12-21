@@ -157,9 +157,9 @@ mount or settings change.
 
 The owner launched Retroflux from MainUI, pressed Power during active Game Boy
 play and reported that suspend and wake worked as expected.
-`/mnt/SDCARD/Apps/Retroflux/launch.sh` runs `retroflux-brick --local` against
-its own `test` directory. It doesn't start a power helper. This was **not** a
-boot-hook or `--device` trial.
+`/mnt/SDCARD/Apps/Retroflux/launch.sh` ran a pre-rename build of Retroflux
+Handheld with `--local` against its own `test` directory. It didn't start a
+power helper. This was **not** a boot-hook or `--device` trial.
 
 - The boot ID stayed the same. Successful suspends went from 0 to 1, with
   zero failures. The kernel logged `PM: Suspending system (mem)`, `Suspended

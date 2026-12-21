@@ -5,11 +5,11 @@ set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-payload="$work/brick build"
+payload="$work/handheld build"
 export SHUI="$work/stub shui" DIST_DIR="$work/releases" VERSION=1.2.3-test
 mkdir -p "$payload/lib/plugins" "$payload/sdk-unused"
 printf 'stub shui\n' >"$SHUI"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' >"$payload/retroflux-brick"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' >"$payload/retroflux-handheld"
 printf 'stub library\n' >"$payload/lib/plugins/test.so"
 ln -s "$work" "$payload/sdk-unused/cache"
 sh "$root/tools/compose.sh" "$work/composed" >/dev/null
@@ -41,16 +41,17 @@ expected = {
     'PLATFORM': (family + '\n').encode(), 'VERSION': b'1.2.3-test\n',
     'boot.sh': boot, 'launch.sh': (Path(root) / 'payload/launch.sh').read_bytes(),
     'shui': b'stub shui\n', 'lib/plugins/test.so': b'stub library\n',
-    'retroflux-brick': (Path(work) / 'brick build/retroflux-brick').read_bytes(),
+    'retroflux-handheld': (Path(work) / 'handheld build/retroflux-handheld').read_bytes(),
 }
 expected[Path(handoff).name] = boot
-release = Path(os.environ['DIST_DIR']) / f'retroflux-1.2.3-test-{family}.zip'
+release = Path(os.environ['DIST_DIR']) / f'retroflux-boot-1.2.3-test-{family}.zip'
 with zipfile.ZipFile(release) as z:
     assert sorted(z.namelist()) == sorted([handoff, 'Retroflux.tar.gz', 'README.txt'])
     assert not any(stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist())
     assert z.getinfo(handoff).external_attr >> 16 & 0o111
     assert z.read(handoff) == boot
     instructions = z.read('README.txt')
+    assert instructions.startswith(b'Retroflux Boot 1.2.3-test ')
     assert b'Retroflux.tar.gz' in instructions and handoff.encode() in instructions
     with tarfile.open(fileobj=io.BytesIO(z.read('Retroflux.tar.gz')), mode='r:gz') as tar:
         assert sorted(tar.getnames()) == sorted([*expected, 'lib', 'lib/plugins'])
@@ -105,8 +106,8 @@ ln -s "$work/outside/file" "$work/unsafe/dmenu.bin"
 refuse sh "$deploy" rg35xxplus --path "$work/unsafe" "$payload"
 [ "$(cat "$work/outside/file")" = keep ]
 refuse env DIST_DIR="$work/unsafe/System" sh "$package" tg5040 "$payload"
-mv "$payload/retroflux-brick" "$work/frontend"
+mv "$payload/retroflux-handheld" "$work/frontend"
 refuse sh "$package" tg5040 "$payload"
-ln -s "$work/frontend" "$payload/retroflux-brick"
+ln -s "$work/frontend" "$payload/retroflux-handheld"
 refuse sh "$package" tg5040 "$payload"
 echo 'package and deploy tests passed'

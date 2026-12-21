@@ -15,7 +15,7 @@ tar -xzf Retroflux.tar.gz -C "$RETROFLUX_SYSTEM"
 
 # Supply the missing binfmt dispatch on the disposable card. Both ARM files
 # and launch.sh run unmodified; only the executable names get wrappers.
-for program in shui retroflux-brick; do
+for program in shui retroflux-handheld; do
 	file=$RETROFLUX_SYSTEM/$program
 	[ -x "$file" ]
 	mv "$file" "$file.arm64"
@@ -43,7 +43,7 @@ mkdir /tmp/stage
 SDL_VIDEODRIVER=forced-invalid "$RETROFLUX_SYSTEM/shui" --fullscreen progress Updating -- \
 	tar -xzf Retroflux.tar.gz -C /tmp/stage
 [ "$(cat /tmp/stage/VERSION)" = dev ]
-"$RETROFLUX_SYSTEM/retroflux-brick" --smoke
+"$RETROFLUX_SYSTEM/retroflux-handheld" --smoke
 
 # Both handheld profiles must reach SDL. Fail before any first frame.
 expect_launch_error() {

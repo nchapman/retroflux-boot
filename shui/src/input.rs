@@ -35,7 +35,7 @@ pub fn input(event: Event, joystick: Option<u32>) -> Option<Input> {
             Keycode::Down => Move(Down),
             _ => return None,
         },
-        // TrimUI Brick, matching retroflux-brick's raw SDL joystick map.
+        // TrimUI Brick, matching retroflux-handheld's raw SDL joystick map.
         Event::JoyButtonDown {
             which, button_idx, ..
         } if Some(which) == joystick => match button_idx {

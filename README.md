@@ -1,8 +1,8 @@
-# Retroflux Embedded
+# Retroflux Boot
 
-The boot and update tools around [Retroflux](https://github.com/nchapman/retroflux) on Linux handhelds. A small shell script starts the frontend and handles updates. **shui** draws messages, progress bars and menus using the same UI library as the frontend.
+Retroflux Boot (`retroflux-boot`) launches **Retroflux Handheld** on stock Linux and handles updates and recovery. The frontend (`retroflux-handheld`) lives in the [Retroflux workspace](https://github.com/nchapman/retroflux). **shui** draws messages, progress bars and menus using the same UI library as the frontend.
 
-**Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-brick` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
+**Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
 The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
 
@@ -10,9 +10,14 @@ The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package
 
 ## Development
 
-Use Linux with [mise](https://mise.jdx.dev/) (CI uses 2026.12.12), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces. Keep a `retroflux` checkout next to this directory: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a compatible revision.
+Use Linux with [mise](https://mise.jdx.dev/) (CI uses 2026.12.12), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces.
+
+Keep `retroflux/` and `retroflux-boot/` side by side: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a revision for `shui` and tests with stub payloads. To build a real package, use a sibling checkout with `apps/retroflux-handheld/` and `docs/handheld.md`.
+
+Review `mise.toml` before trusting this checkout, especially after moving it to a new path.
 
 ```sh
+mise trust
 mise install
 mise tasks
 mise run check
@@ -35,14 +40,14 @@ To focus on one family, run `mise run boot:test -- tg5040` with host tools or `m
 
 ## Test a Brick release in Docker
 
-On x86-64 Linux, use a local Docker Engine and `qemu-aarch64`. Build the sibling frontend with both `--device` profiles (commit `a0ccb9a` or later) before testing:
+On x86-64 Linux, use a local Docker Engine and `qemu-aarch64`. Build the Brick version of Retroflux Handheld before testing:
 
 ```sh
-(cd ../retroflux && mise run brick:build)
+(cd ../retroflux && mise run handheld:build -- brick)
 mise run docker:test
 ```
 
-The first build may download the pinned SDK. With the toolchain cached the test works offline. It builds shui, packages a real ZIP and streams it into a disposable container. BusyBox unpacks it on a temporary card. QEMU runs the ARM64 programs as a Cortex-A53 with the Brick SDK loader, glibc, SDL2 and ALSA libraries. The test checks progress and child status, extraction without video, frontend smoke and the packaged `launch.sh` invocation of `retroflux-brick --device`. A forced video failure must **not** signal readiness.
+The first build may download the pinned SDK. With the toolchain cached the test works offline. It builds shui, packages a real ZIP and streams it into a disposable container. BusyBox unpacks it on a temporary card. QEMU runs the ARM64 programs as a Cortex-A53 with the Brick SDK loader, glibc, SDL2 and ALSA libraries. The test checks progress and child status, extraction without video, frontend smoke and the packaged `launch.sh` invocation of `retroflux-handheld --device`. A forced video failure must **not** signal readiness.
 
 The image starts from scratch with native BusyBox and QEMU, not a firmware dump or ARM kernel. The non-root container has no network, host mounts, added devices or capabilities. No binfmt registration is needed. Boot and discovery stay in Bubblewrap with fake firmware; Docker never runs the card startup hook or `dmenu.bin`. Neither test proves physical input, graphics, card durability or shutdown.
 
@@ -62,11 +67,14 @@ The desktop window uses GLES 2. Use ↑/↓ to move, Z to confirm, X to cancel a
 For `ci` and `shui:smoke`, install `qemu-aarch64` on x86-64 Linux. The build reuses the matching SDK from `../retroflux/target/brick/` or extracts it from a digest-pinned Docker image without running the image.
 
 ```sh
+(cd ../retroflux && mise run handheld:build -- brick)
 mise run shui:smoke
 mise run package tg5040 --version dev
 ```
 
-The smoke test builds `dist/shui` and checks it under QEMU. Packaging takes just `retroflux-brick` and optional `lib/` from the payload directory (default `../retroflux/target/brick`). `--version` overrides `VERSION`, which defaults to `dev`. See `mise run package --help` and `mise run deploy --help` for options. `dist/retroflux-dev-tg5040.zip` contains the stock firmware handoff, `Retroflux.tar.gz` and instructions. To inspect an uncompressed development tree, use `mise run deploy -- tg5040 --path "$empty_directory"` with an existing empty scratch directory. This writes files there; it does not mount or format a card.
+The smoke test builds `dist/shui` and checks it under QEMU. Packaging takes just `retroflux-handheld` and optional `lib/` from the payload directory (default `../retroflux/target/brick`). `--version` overrides `VERSION`, which defaults to `dev`. See `mise run package --help` and `mise run deploy --help` for options. `dist/retroflux-boot-dev-tg5040.zip` contains the stock firmware handoff, `Retroflux.tar.gz` and instructions. To inspect an uncompressed development tree, use `mise run deploy -- tg5040 --path "$empty_directory"` with an existing empty scratch directory. This writes files there; it does not mount or format a card.
+
+**Earlier development builds:** old boot hooks reject archives containing only the renamed frontend. For the first upgrade, use the matching hook and archive from the same ZIP, not an archive alone. Later updates still use `Retroflux.tar.gz`. Device IDs, library and save paths haven't changed.
 
 Only use trusted builds and cards: the archive contains executable code, and the family marker prevents mix-ups, not tampering. First install is silent because shui arrives inside the archive. Updates stage a replacement beside `.retroflux/<family>` and leave `Roms`, `Bios`, `Saves` and `.userdata` outside the swap. A previous system is retained until the updated frontend reports its first presentation and exits. Without that signal the previous system is restored for next boot. Boot logs are in `.userdata/<family>/logs/`.
 

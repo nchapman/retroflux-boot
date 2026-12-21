@@ -1,14 +1,10 @@
-# Retroflux Embedded — plan
+# Retroflux Boot — plan
 
-*(Working name. The directory is still `retroflux-bootstrap`; rename when ready —
-nothing here depends on the path.)*
-
-Everything that runs on a handheld **around** the emulator: getting control at
-boot, updating, and the device's own screens. Stock Linux owns PID 1,
+Retroflux Boot (`retroflux-boot`) handles startup, updates, recovery and
+boot screens for **Retroflux Handheld** (`retroflux-handheld`). Stock Linux owns PID 1,
 services, drivers, networking, power management and hardware policy.
-Retroflux stays what it is — an emulation frontend and its crates. This project
-consumes its binary and depends on `retroflux-ui`; retroflux never learns what
-an update or boot message is.
+The frontend lives in the sibling `retroflux` workspace. Boot consumes the
+binary and depends on `retroflux-ui`; the frontend doesn't manage updates.
 
 **Prove the session under stock Apps before replacing a menu.** The hardware
 references are the [TrimUI Brick](docs/brick.md) and [Anbernic RG40XX V](docs/rg40xxv.md).
@@ -33,7 +29,7 @@ off on exit. Boot fallback is only for failures **before** a frontend
 session. A successful first swap is an update signal, not evidence of working
 controls, sound, power handling or save integrity.
 
-| Session | What stock provides | What Embedded should own |
+| Session | What stock provides | What Retroflux Boot should own |
 | --- | --- | --- |
 | [Brick Apps](docs/brick.md#what-a-stock-apps-launch-inherits) | Vendor input, `keymon`, settings and overlay survive the menu handoff. Power reached `mem` in the existing `--local` trial. | Isolated `--device` launch and return. No second input or Power service. |
 | [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
@@ -64,7 +60,7 @@ Rules:
 Kept for boot packages: the Anbernic `dmenu.bin` on TF1; "the archive finishes the install" so first install and
 update are one path; backup → extract → rollback; the Anbernic TF1/TF2 rule;
 power off when the app exits, never fall through to stock mid-session; logs on
-the card; running the bootstrap from RAM before modifying the card; shui's
+the card; running the boot script from RAM before modifying the card; shui's
 command vocabulary and exit codes.
 
 Dropped: the TrimUI internal launcher shim (→ stock card hook);
@@ -88,7 +84,7 @@ glow = "0.18"
 
 That is all it needs from retroflux. `retroflux-ui` renders; the SDL window +
 GLES 2 context + glow loader is ~100 lines here (the same setup as
-`apps/retroflux-brick/src/display.rs`, minus video). If the app ever wants to
+`apps/retroflux-handheld/src/display.rs`, minus video). If the app ever wants to
 share that host code, promote it to a retroflux crate then — not now.
 
 Path dependencies into the sibling checkout resolve `workspace = true`
@@ -117,7 +113,7 @@ to share. `list` is not needed for v1 boot; it exists so a boot menu (hold MENU
 ### Input and desktop loop
 
 SDL joystick with the Brick's button numbers (A, B, MENU — the same values as
-`apps/retroflux-brick/src/input.rs`), keyboard equivalents (Z / X / Esc) for
+`apps/retroflux-handheld/src/input.rs`), keyboard equivalents (Z / X / Esc) for
 the desktop, and a per-family table when rg35xxplus arrives.
 `mise run shui:run -- message "Update failed" --subtext "Keeping the previous version" --confirm OK`
 opens a 1024×768 window — the whole look-and-feel loop happens on the desktop.
@@ -196,22 +192,25 @@ TF1's `dmenu.bin` via a temporary file.
     ├── PLATFORM  VERSION       package identity and wrong-archive guard
     ├── retroflux.sh or dmenu.bin   named handoff copy, identical to boot.sh
     ├── launch.sh               = payload/launch.sh (this repo)
-    └── retroflux-brick  lib/ … payload, from the retroflux build
+    └── retroflux-handheld  lib/ … payload, from the retroflux build
 ```
 
-`payload/launch.sh`: `cd "$RETROFLUX_SYSTEM"; exec ./retroflux-brick --device`.
+`payload/launch.sh`: `cd "$RETROFLUX_SYSTEM"; exec ./retroflux-handheld --device`.
 How the frontend is started on a device is this repo's business.
 
-`tools/package.sh` takes the retroflux payload directory (`retroflux-brick`,
-`lib/`; default `../retroflux/target/brick`) plus `dist/shui` and writes:
+`tools/package.sh` takes the Retroflux Handheld build directory (`retroflux-handheld`,
+`lib/`; default `../retroflux/target/brick` from `mise run handheld:build -- brick`
+in the sibling workspace) plus `dist/shui` and writes:
 
-| Family | `dist/retroflux-<ver>-<family>.zip` |
+| Family | `dist/retroflux-boot-<ver>-<family>.zip` |
 | --- | --- |
 | tg5040 | `System/starts/retroflux.sh`, `Retroflux.tar.gz`, `README.txt` |
 | rg35xxplus | `dmenu.bin`, `Retroflux.tar.gz`, `README.txt` |
 
 Proposed Brick install: preserve `System/starts/retroflux.sh`'s relative path
 and place the archive at the card root. Subsequent updates use only the archive.
+Pre-rename hooks require the old executable name and discard a new archive
+as incomplete. Replace the hook along with the archive for that transition.
 RG35XX Plus — copy `dmenu.bin` to TF1 root and the archive to TF2 root, boot.
 First install is silent (stock logo) because shui arrives inside the archive.
 
@@ -263,10 +262,10 @@ generated boot scripts, cross-build cache and archives are not tracked.
    adds `RETROFLUX_DEVICE=rg40xxv` alongside `brick`, preserving `--lessui`
    and `--local`. The [RG40XX V Apps trial](docs/rg40xxv.md) uses an isolated
    storage root and returns to the calling menu instead of running boot policy.
-   Build it with `mise run rg40xxv:build` (sibling `4283b87`), not the Brick
+   Build it with `mise run handheld:build -- rg40xxv`, not the Brick
    binary: the firmware requires versioned ALSA imports for audio.
-2. Optional: a package task that stages just `retroflux-brick` + `lib/` for
-   this repo (today `brick-package.sh` makes a LessUI tool pak).
+2. Optional: a package task that stages just `retroflux-handheld` + `lib/` for
+   this repo (today `handheld-package.sh` makes a LessUI tool pak).
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.
@@ -335,4 +334,4 @@ changes, power tests or installs are implied by this plan.
 | First install | silent; shui arrives in the archive | extract shui first so it can show progress |
 | Family ids | `tg5040`, `rg35xxplus` (handoff/toolchain/storage keys); model checks are separate | `brick/` — cosmetic rename |
 | No payload | fall through to stock (recovery) | power off |
-| Name | Retroflux Embedded — local repository initialized; rename when ready | keep `retroflux-bootstrap` |
+| Project names | Retroflux Boot for launch and recovery; Retroflux Handheld for the SDL frontend | Device names identify build targets, not apps |

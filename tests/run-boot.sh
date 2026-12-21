@@ -98,7 +98,7 @@ while [ "$#" -gt 0 ]; do
 	shift
 done
 EOF
-cat >"$work/retroflux-brick" <<'EOF'
+cat >"$work/retroflux-handheld" <<'EOF'
 #!/bin/sh
 if [ "$RETROFLUX_DEVICE" = brick ]; then
 	[ "$LD_LIBRARY_PATH" = "$RETROFLUX_SYSTEM/lib:/usr/trimui/lib" ] || exit 1
@@ -117,7 +117,7 @@ fi
 exit 3
 EOF
 printf '#!/bin/sh\necho "stock $*" >>/record/calls\nexit 0\nRG35xxPlus\n' >"$work/stock"
-chmod +x "$bin"/* "$work/trimui_inputd" "$work/shui" "$work/retroflux-brick" "$work/stock"
+chmod +x "$bin"/* "$work/trimui_inputd" "$work/shui" "$work/retroflux-handheld" "$work/stock"
 
 fail() {
 	echo "FAIL: $family / $scenario: $*" >&2
@@ -204,7 +204,7 @@ payload() {
 	else
 		cp "$1/boot.sh" "$1/retroflux.sh"
 	fi
-	cp "$work/shui" "$work/retroflux-brick" payload/launch.sh "$1/"
+	cp "$work/shui" "$work/retroflux-handheld" payload/launch.sh "$1/"
 	echo "$family" >"$1/PLATFORM"
 	echo "$2" >"$1/VERSION"
 }
@@ -216,7 +216,7 @@ archive() {
 	legacy) rm "$stage/retroflux.sh" ;;
 	mismatched) echo '# not boot.sh' >>"$stage/retroflux.sh" ;;
 	nonexecutable) chmod -x "$stage/retroflux.sh" ;;
-	incomplete) rm "$stage/retroflux-brick" ;;
+	incomplete) rm "$stage/retroflux-handheld" ;;
 	esac
 	tar -czf "$1/Retroflux.tar.gz" -C "$stage" .
 }
@@ -550,7 +550,7 @@ trap 'echo helper-stopped >>/record/calls; exit 0' TERM
 echo helper-started >>/record/calls
 while :; do /bin/nap 1; done
 EOF
-	cat >"$trial/retroflux" <<'EOF'
+	cat >"$trial/retroflux-handheld" <<'EOF'
 #!/bin/sh
 set -eu
 [ "$*" = --device ] && [ "$RETROFLUX_DEVICE" = rg40xxv ] || exit 2
@@ -565,17 +565,17 @@ echo ready >"$RETROFLUX_READY"
 echo 'app diagnostic' >&2
 if [ -e /record/stall ]; then exec /bin/nap 20; fi
 EOF
-	chmod +x "$helper" "$trial/retroflux"
+	chmod +x "$helper" "$trial/retroflux-handheld"
 	printf RG35xxPlus >"$board"
 	if boot; then fail 'accepted wrong model'; fi
 	absent frontend
 	absent helper-started
 	printf RG40xxV >"$board"
-	mv "$trial/retroflux" "$trial/frontend"
+	mv "$trial/retroflux-handheld" "$trial/frontend"
 	for scenario in missing nonexecutable; do
 		if [[ $scenario == nonexecutable ]]; then
-			mv "$trial/frontend" "$trial/retroflux"
-			chmod -x "$trial/retroflux"
+			mv "$trial/frontend" "$trial/retroflux-handheld"
+			chmod -x "$trial/retroflux-handheld"
 		fi
 		if boot; then fail 'accepted unusable frontend'; fi
 		absent frontend
@@ -583,7 +583,7 @@ EOF
 		absent poweroff
 		[[ ! -e $trial/session.log ]] || fail 'started session without frontend'
 	done
-	chmod +x "$trial/retroflux"
+	chmod +x "$trial/retroflux-handheld"
 	scenario='launch with a supplied Game Boy sample'
 	mkdir "$trial/Roms"
 	local game="$trial/Roms/Sample Game.gb"

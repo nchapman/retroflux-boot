@@ -1,4 +1,4 @@
-# Retroflux Embedded
+# Retroflux Boot
 
 Read `PLAN.md` for the firmware contracts and open hardware questions. The sibling `../retroflux` checkout is a build input, not part of this repository.
 
