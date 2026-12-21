@@ -4,7 +4,7 @@ Retroflux Boot (`retroflux-boot`) launches **Retroflux Handheld** on stock Linux
 
 **Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
-The [Miyoo Mini and Mini Plus scaffold](docs/miyoo.md) uses the `miyoo` family and the separate ARMv7 `retroflux-miyoo` build. It simulates LessUI's recurring handoff, not its firmware installer. **Do not extract it onto a card:** `.tmp_update/updater` conflicts with Onion and LessUI. Run `mise run boot:busybox -- miyoo` to try the packaged script in isolation.
+The [Miyoo Mini and Mini Plus scaffold](docs/miyoo.md) uses the `miyoo` family and the separate ARMv7 `retroflux-miyoo` build. It simulates the Mini Plus firmware's `.tmp_update/runtime.sh` handoff. **Do not extract it onto a card:** it can overwrite Onion or bypass LessUI, and there's no verified fallback. Run `mise run boot:busybox -- miyoo` to try the packaged script in isolation.
 
 The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
 

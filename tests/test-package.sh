@@ -111,7 +111,7 @@ refuse sh "$package" tg5040 "$payload"
 ln -s "$work/frontend" "$payload/retroflux-handheld"
 refuse sh "$package" tg5040 "$payload"
 # The Mini targets ARMv7, not the Brick's launcher or shui. Its recurring
-# updater path would collide with existing systems, even on a hidden-only card.
+# runtime path would collide with existing systems, even on a hidden-only card.
 mkdir "$work/mini build" "$work/mini scratch"
 refuse sh "$package" miyoo "$payload"
 printf 'mini binary\n' >"$work/mini build/retroflux-miyoo"
@@ -127,21 +127,21 @@ import zipfile
 
 work = Path(sys.argv[1])
 card = work / 'mini scratch'
-handoff = '.tmp_update/updater'
+handoff = '.tmp_update/runtime.sh'
 boot = (work / 'composed/boot-miyoo.sh').read_bytes()
 with zipfile.ZipFile(work / 'releases/retroflux-boot-1.2.3-test-miyoo.zip') as z:
     assert set(z.namelist()) == {handoff, 'Retroflux.tar.gz', 'README.txt'}
     assert b'Do not install' in z.read('README.txt')
     assert z.read(handoff) == boot == (card / handoff).read_bytes()
     with tarfile.open(fileobj=io.BytesIO(z.read('Retroflux.tar.gz')), mode='r:gz') as tar:
-        assert set(tar.getnames()) == {'boot.sh', 'updater', 'launch.sh', 'retroflux-miyoo', 'PLATFORM', 'VERSION'}
+        assert set(tar.getnames()) == {'boot.sh', 'runtime.sh', 'launch.sh', 'retroflux-miyoo', 'PLATFORM', 'VERSION'}
         assert tar.extractfile('retroflux-miyoo').read() == b'mini binary\n'
         for item in tar:
             assert tar.extractfile(item).read() == (card / '.retroflux/miyoo' / item.name).read_bytes()
 PY
 mkdir -p "$work/onion/.tmp_update"
-echo preserve >"$work/onion/.tmp_update/updater"
+echo preserve >"$work/onion/.tmp_update/runtime.sh"
 refuse sh "$deploy" miyoo --path "$work/onion" "$work/mini build"
-[ "$(cat "$work/onion/.tmp_update/updater")" = preserve ]
+[ "$(cat "$work/onion/.tmp_update/runtime.sh")" = preserve ]
 [ ! -e "$work/onion/.retroflux" ]
 echo 'package and deploy tests passed'

@@ -35,7 +35,7 @@ controls, sound, power handling or save integrity.
 | [Brick Apps](docs/brick.md#what-a-stock-apps-launch-inherits) | Vendor input, `keymon`, settings and overlay survive the menu handoff. Power reached `mem` in the existing `--local` trial. | Isolated `--device` launch and return. No second input or Power service. |
 | [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
 | [Brick boot](docs/brick.md#what-ran-at-the-card-hook) | Hardware nodes, but the synchronous hook blocks later initialization. | Currently only waits for the virtual controller or starts `trimui_inputd`. **Not a complete session.** Resolve §10 before shipping. |
-| [Miyoo boot](docs/miyoo.md) | Stock handoff and session prerequisites unverified. The Onion App uses a different display path. | Simulate the recurring updater on an empty fixture. No firmware installer, shui or update trials. |
+| [Miyoo boot](docs/miyoo.md) | Observed Mini Plus firmware calling Onion’s `runtime.sh`, before stock UI setup. The Mini and standalone sessions remain unverified. | Simulate the runtime on an empty fixture. No installer, stock fallback, shui or update trials. |
 | Anbernic boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
 
 Rules:
@@ -142,16 +142,15 @@ the only thing that ships and the only thing the tests run.
 
 **Boot sequence.** Check for the family's vendor binary before doing any work.
 Copy the running script to private temporary storage. Require a positive
-vendor model string (`Trimui Brick` or `RG35xxPlus`); otherwise return to
-stock without touching the card. Select storage and return to stock if there
-is no payload, backup or archive. Open the boot log, recover an interrupted
+family-specific model check. Use the family fallback on a mismatch, missing
+storage or no payload, backup or archive. Open the boot log, recover an interrupted
 directory swap if necessary, then check session prerequisites. The old shui
 wraps extraction when present; otherwise run tar directly. Validate the staged
 family, version, executables and matching handoff copy before renaming the
 system to `.prev` and the stage into place. Restore the old directory if the
 second rename fails. Discard a bad archive to avoid retrying on every boot.
 
-If no payload is available, resume stock via the family hook. Otherwise
+If no payload is available, use the family fallback. Otherwise
 export the environment (§6), run optional `auto.sh`, launch once, log the exit,
 sync, request `poweroff` and wait for shutdown. Never return to the vendor UI
 after a frontend session, even if shutdown fails. Update errors have a 30 s
@@ -181,8 +180,11 @@ Use `/mnt/mmc` directly if it has a system, backup or archive. Otherwise use
 unmount an existing card or redirect a vendor path with a symlink. Refresh
 TF1's `dmenu.bin` via a temporary file.
 
-**miyoo** — model the recurring `.tmp_update/updater` on `/mnt/SDCARD`,
-not the LessUI `MainUI` installer. Require SStar and a known panel; check
+**miyoo** — simulate `.tmp_update/runtime.sh` on `/mnt/SDCARD`. The observed
+Mini Plus firmware retries this script on return; without it the updater
+branch deletes the directory after the updater returns. On refusal, wait
+rather than retrying or changing the card to force stock. This is not a
+recovery solution. Require SStar and a known panel; check
 for Mini Plus separately. [The ARMv7 adapter](platforms/miyoo/launch.sh)
 supplies the LessUI path and model variables to `retroflux-miyoo --lessui`.
 Use `.retroflux/miyoo` for the system but keep frontend preferences under
@@ -200,7 +202,7 @@ See [the scaffold notes](docs/miyoo.md) for assumptions and blockers.
     ├── boot.sh                 = dist/boot-<family>.sh
     ├── shui                    from this repo's build (except miyoo)
     ├── PLATFORM  VERSION       package identity and wrong-archive guard
-    ├── retroflux.sh, dmenu.bin or updater   handoff copy, identical to boot.sh
+    ├── retroflux.sh, dmenu.bin or runtime.sh   handoff copy, identical to boot.sh
     ├── launch.sh               payload/launch.sh or the Miyoo adapter
     └── retroflux-handheld or retroflux-miyoo, optional lib/
 ```
@@ -216,7 +218,7 @@ in the sibling workspace) plus `dist/shui` and writes:
 | --- | --- |
 | tg5040 | `System/starts/retroflux.sh`, `Retroflux.tar.gz`, `README.txt` |
 | rg35xxplus | `dmenu.bin`, `Retroflux.tar.gz`, `README.txt` |
-| miyoo (scratch only; `../retroflux/target/miyoo`) | `.tmp_update/updater`, `Retroflux.tar.gz`, `README.txt` |
+| miyoo (scratch only; `../retroflux/target/miyoo`) | `.tmp_update/runtime.sh`, `Retroflux.tar.gz`, `README.txt` |
 
 Proposed Brick install: preserve `System/starts/retroflux.sh`'s relative path
 and place the archive at the card root. Subsequent updates use only the archive.

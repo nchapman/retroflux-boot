@@ -107,7 +107,7 @@ with tarfile.open(work / archive, 'w:gz') as tar:
 
 if family == 'miyoo':
     instructions = (
-        f'Simulation only. Do not install on a device. {handoff} conflicts with Onion and LessUI.\n'
+        f"Simulation only. Do not install on a device. {handoff} would replace Onion's runtime or bypass LessUI's updater.\n"
         f'{archive} is for a first install on an empty fixture only. No shui or update trials.'
     )
 elif family == 'rg35xxplus':

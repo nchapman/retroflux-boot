@@ -29,7 +29,7 @@ main() {
 		mv "$PREV" "$SYSTEM" || resume_stock "$@"
 	fi
 	if ! prepare_session; then
-		log 'session prerequisites unavailable; returning to stock'
+		log 'session prerequisites unavailable'
 		resume_stock "$@"
 	fi
 	export LD_LIBRARY_PATH="$SYSTEM/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -41,7 +41,7 @@ main() {
 		fi
 	fi
 	if [ ! -x "$SYSTEM/$ENTRY" ] && [ ! -d "$PREV" ]; then
-		log "no payload in $SYSTEM; starting stock"
+		log "no payload in $SYSTEM"
 		resume_stock "$@"
 	fi
 

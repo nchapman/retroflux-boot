@@ -1,6 +1,6 @@
 # shellcheck shell=sh
-# Miyoo Mini / Mini Plus. Candidate recurring card hook, not a MainUI
-# installer. Only tested with simulated firmware; see docs/miyoo.md.
+# Simulate the Mini Plus runtime branch, not the disposable installer.
+# No validated hardware session or recovery path; see docs/miyoo.md.
 PLATFORM=miyoo
 SYSTEM_DIR=.retroflux/miyoo
 ENTRY=launch.sh
@@ -10,11 +10,19 @@ TRIALS=no
 UPDATE_ARCHIVE=Retroflux.tar.gz
 STORAGE=/mnt/SDCARD
 VENDOR_UI=/customer/app/MainUI
-HANDOFF_FILE=.tmp_update/updater
+HANDOFF_FILE=.tmp_update/runtime.sh
 HANDOFF_ROOT=$STORAGE
 
-# Return to the caller; never start a second MainUI or reboot on a guess.
-resume_stock() { exit 0; }
+# /customer/main would immediately run runtime.sh again. There is no
+# verified way to reach the stock branch without altering the card.
+resume_stock() {
+	echo 'retroflux-boot: refusing Miyoo session; waiting for manual recovery' >&2
+	while :; do /bin/sleep 3600; done
+}
+
+# Also hold on early failures (missing vendor or RAM copy). Only arm the
+# card entry, not tools/package.sh sourcing facts. The RAM exec clears it.
+if [ "$0" = "$HANDOFF_ROOT/$HANDOFF_FILE" ]; then trap 'resume_stock' EXIT; fi
 
 detect_device() {
 	grep -q 'SStar' /proc/cpuinfo || return 1
@@ -33,10 +41,9 @@ detect_device() {
 
 setup_storage() {
 	grep -q " $STORAGE " /proc/mounts || return 1
-	# Onion and LessUI also own this path. Never adopt their installations
-	# or refresh a different updater when invoked from somewhere else.
+	# A foreign runtime or a coexisting installer belongs to another system.
 	cmp -s "$0" "$STORAGE/$HANDOFF_FILE" || return 1
-	for conflict in .tmp_update/runtime.sh .system/miyoomini miyoo/app/MainUI miyoo354/app/MainUI; do
+	for conflict in .tmp_update/updater .system/miyoomini miyoo/app/MainUI miyoo354/app/MainUI; do
 		[ ! -e "$STORAGE/$conflict" ] || return 1
 	done
 	# --lessui cannot acknowledge a pending first-frame trial.

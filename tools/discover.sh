@@ -37,7 +37,7 @@ for comm in /proc/[0-9]*/comm; do
 	[ -r "$comm" ] || continue
 	IFS= read -r name <"$comm" || continue
 	case $name in
-	MainUI | dmenu.bin | trimui_inputd | hardwareservice | MtpDaemon | wpa_supplicant | udhcpc | keymon | audioserver | bluetoothd | pulseaudio)
+	MainUI | dmenu.bin | trimui_inputd | hardwareservice | MtpDaemon | wpa_supplicant | udhcpc | runtime.sh | keymon | batmon | audioserver | bluetoothd | pulseaudio)
 		printf 'running: %s\n' "$name"
 		;;
 	esac
@@ -63,9 +63,13 @@ if [ -r /usr/trimui/bin/runtrimui.sh ] && available grep &&
 	grep -qF '/mnt/SDCARD/System/starts' /usr/trimui/bin/runtrimui.sh; then
 	printf 'runtrimui.sh references System/starts\n'
 fi
+if [ -r /customer/main ] && available grep && grep -qF '/runtime.sh' /customer/main; then
+	printf '/customer/main references runtime.sh\n'
+fi
 for file in /usr/trimui/bin/runtrimui.sh /usr/trimui/bin/trimui_inputd \
 	/mnt/SDCARD/System/starts/retroflux.sh /mnt/SDCARD/trimui/app/MainUI /mnt/mmc/dmenu.bin \
 	/mnt/SDCARD/miyoo/app/MainUI /mnt/SDCARD/miyoo354/app/MainUI /mnt/SDCARD/.tmp_update/updater \
+	/mnt/SDCARD/.tmp_update/runtime.sh /customer/main \
 	/customer/app/MainUI /customer/app/axp_test /customer/app/audioserver /customer/lib/libpadsp.so; do
 	presence "$file"
 done

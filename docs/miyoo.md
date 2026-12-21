@@ -1,12 +1,99 @@
 # Miyoo Mini and Mini Plus — boot scaffold
 
-**Simulated cards only. Do not extract the ZIP onto a device.** Onion and
-LessUI use the same `.tmp_update/updater` path. Extracting a ZIP can replace
-that file before any guard runs. The Mini Plus running Retroflux as an Onion
-App is evidence for that session, not for startup on stock firmware.
+**Simulated cards only. Do not extract the ZIP onto a device.** It would
+replace Onion's `.tmp_update/runtime.sh` or take precedence over LessUI's
+`updater` before any guard could help. There is no verified way back to
+stock from this hook. For now, use the existing Onion App for attended
+frontend work on the Plus.
 
-`miyoo` identifies the Boot family. `miyoomini` remains the frontend's LessUI
-platform and preferences directory. This does not target the A30 or Flip.
+## What the Mini Plus firmware calls
+
+Read-only inspection of one Mini Plus running Onion `v4.4.0-beta-20260120-07505ea5`.
+The active shell was `/bin/sh /customer/main`, working directory `/`.
+`/customer` was read-only SquashFS; `main` was not a card bind mount
+(file MD5 `9058da444cc79e158abb2110bac4dd0d` for comparison across firmware).
+The process tree confirms the **runtime branch only**. The alternatives and
+return behavior below come from reading that script, not switching cards,
+stopping processes or rebooting.
+
+Before dispatch, `main:62–85` starts a boot sound, sets
+`LD_LIBRARY_PATH=/lib:/config/lib:/customer/lib`, calls `axp_test poweron`,
+waits for the card and attempts module loads. It then loops (`87–260`):
+
+| Condition, in order | Firmware behavior |
+| --- | --- |
+| `/tmp/.try_upgrade_file` | Separate firmware update path. Can unpack into `.tmp_update`, run `updater` and remove the directory. Not our installation mechanism. |
+| `.tmp_update/` exists and contains `runtime.sh` | Makes it executable and calls it synchronously by absolute path (`109–112`). On return, repeats dispatch, **not** a fall-through to stock. |
+| `.tmp_update/` exists without `runtime.sh` | Starts `updateui`, runs `updater` through `tee` and removes **all of `.tmp_update`** after return (`113–121`), regardless of success. Removing only `runtime.sh` is not a safe disable switch. |
+| No `.tmp_update/` or pending update | Stock UI branch (`123–189`): conditional LCD init, CPU minimum, audio settings, optional `audioserver`/`libpadsp.so`, `keymon`, then `MainUI`. Tries the card's `miyoo354` tree before the internal fallback. |
+
+The runtime does **not** inherit that last branch's session. Nor does the
+presence of `/customer/app/MainUI` mean the internal executable is running.
+The observed tree was:
+
+```text
+linuxrc → /customer/main → /mnt/SDCARD/.tmp_update/runtime.sh
+                          ├─ .tmp_update/bin/batmon
+                          ├─ .tmp_update/bin/keymon
+                          ├─ miyoo/app/audioserver
+                          └─ miyoo/app/MainUI  (bind: .tmp_update/bin/MainUI-354-clean)
+```
+
+## Native components versus Onion policy
+
+The installed runtime matched [Onion `07505ea5`, build tree](https://github.com/OnionUI/Onion/blob/07505ea58c7bba698d6b9220ff43946a43cac76b/static/build/.tmp_update/runtime.sh)
+by MD5 (`5ec0892dd3d178f74534e33cc7bc76a1`). The `dist` script differs.
+Live evidence below comes from mount info, process parents, executables,
+open files, mapped libraries, selected environment variables and `cmp`.
+
+- **Board and storage.** Linux 4.9.84, SStar ARMv7 with NEON, `axp_test`
+  present, Onion `DEVICE_ID=354`. `/mnt/SDCARD` was executable VFAT;
+  `/tmp` was 50,144 KiB tmpfs. Onion added a 128 MiB card swap file. Do not
+  budget for it at boot. BusyBox 1.20.2 advertises gzip tar; `cmp`, `mktemp`
+  and `/bin/sleep` exist. This was not a native archive extraction test.
+- **Display.** `fb0` advertised 640×480, virtual 640×960, 32 bpp. MainUI had
+  `/dev/fb0` and `/dev/mi_gfx` open. Onion `init_system` (`771–808`) loads
+  settings, reads `/proc/ls` for LCD init, delays, starts audio and programs
+  PWM brightness. **Do not read `/proc/ls` as a passive probe.** Card SDL
+  1.2 matched `/customer/lib/libSDL-1.2.so.0` byte-for-byte. This does not
+  establish support for the LessUI blitter or correct rotation.
+- **Audio.** Card `audioserver` and `libpadsp.so` also matched their
+  `/customer` copies byte-for-byte. The running server had `/dev/dsp` and
+  `/dev/mi_ao` open. Onion computes its own volume (`915–918`), checks for
+  the server and launches MainUI with `LD_LIBRARY_PATH` set to
+  `/mnt/SDCARD/miyoo/lib:/config/lib:/lib` and the card's `libpadsp.so`
+  preloaded and mapped (`200–226`). Stock checks `audiofix` and uses a
+  different volume calculation. Same binaries, different startup policy.
+- **Input and power.** The active MainUI and `keymon` differed from their
+  internal counterparts. Onion's [keymon](https://github.com/OnionUI/Onion/blob/07505ea58c7bba698d6b9220ff43946a43cac76b/src/keymon/keymon.c)
+  held `soc:gpio_keys` (`event0`) and `fb0`; [batmon](https://github.com/OnionUI/Onion/blob/07505ea58c7bba698d6b9220ff43946a43cac76b/src/batmon/batmon.c)
+  held `fb0`. Source shows keymon handling volume, PMIC hold timing and
+  sleep (normally stopping selected processes, muting, blanking and changing
+  CPU policy). Batmon samples battery state and draws warnings. This is not
+  evidence of kernel suspend or native keymon behavior. Onion's
+  [shutdown script](https://github.com/OnionUI/Onion/blob/07505ea58c7bba698d6b9220ff43946a43cac76b/static/build/.tmp_update/bin/shutdown)
+  tears down its session and distinguishes Plus poweroff from Mini reboot.
+  Neither path was exercised.
+
+## Why LessUI can use `updater`
+
+[LessUI `0a55d5c1`](https://github.com/lessui-hq/LessUI/tree/0a55d5c1f1235572426329d68437fb7da944d24b)
+stages `miyoo/app` and `miyoo354/app`. Its `MainUI` shim dispatches by CPU;
+`skeleton/BOOT/miyoo/app/miyoomini.sh` installs `.tmp_update` and invokes
+`updater`. `skeleton/BOOT/common/updater` **execs** the SStar target built
+from `workspace/miyoomini/install/boot.sh`. That script loops over the
+launcher and requests reboot, rather than relying on a normal return to
+preserve the directory. We do not copy the installer, firmware edits,
+launcher loop or shutdown policy.
+
+`workspace/all/paks/LessUI/platforms/miyoomini/{pre-init,init}.sh` handles
+LCD, backlight, charger detection and helpers. The Plus uses the internal
+audio server and preload; the original Mini has a separate conditional path.
+LessUI starts its own `keymon.elf` and uses `batmon.elf` when charging.
+`workspace/miyoomini/{Makefile,platform/Makefile.copy}` builds and ships a
+custom SDL 1.2. Setting `GFX_FLIPWAIT` and `GFX_BLOCKING` does not supply it.
+Our installed development App uses `--onion` with `RETROFLUX_MIYOO_VIDEO=gfx`,
+not the scaffold's `--lessui` path. See `../retroflux/docs/miyoo-mini.md`.
 
 ## Exercise on Linux
 
@@ -16,68 +103,41 @@ mise run boot:busybox -- miyoo
 ```
 
 Both tests unpack the ZIP with a recording frontend and run the packaged
-hook in Bubblewrap. They cover the four model/panel combinations, refusal
-paths, first install, deferred updates and the simulated shutdown request.
-They don't run SDL or measure performance.
+runtime in Bubblewrap. They cover four simulated model/panel combinations,
+first install, deferred updates and the shutdown request. On refusal the
+[platform](../platforms/miyoo/platform.sh) waits instead of returning to a
+retry loop, deleting the handoff, running another UI or requesting poweroff.
+The sandbox stops that wait. **This can leave a real device with a blank
+screen and no power helper.** It is not recovery.
 
-To inspect a real payload, use a sibling Retroflux checkout with the
-Miyoo host (`../retroflux/docs/miyoo-mini.md`) and its SDK prerequisites:
+To inspect a real payload with the sibling checkout and its SDK prerequisites:
 
 ```sh
 (cd ../retroflux && mise run miyoo:build)
 mise run package -- miyoo
-# Optional: stage the uncompressed tree in a new, empty host directory.
 scratch=$(mktemp -d)
 mise run deploy -- miyoo --path "$scratch"
 ```
 
-`dist/retroflux-boot-dev-miyoo.zip` contains `.tmp_update/updater`,
-`Retroflux.tar.gz` and `README.txt`. The archive installs under
-`/mnt/SDCARD/.retroflux/miyoo`. Packaging takes `retroflux-miyoo` from
-`../retroflux/target/miyoo` and an optional `lib/`, not the SDK, Onion App,
-ROMs or Brick's AArch64 `shui`. Deployment refuses even a hidden file in the
-destination. A real LessUI Tools pak is a separate sibling task, `miyoo:package`.
-
-## What we borrowed from LessUI
-
-Reference: [LessUI `0a55d5c1`](https://github.com/lessui-hq/LessUI/tree/0a55d5c1f1235572426329d68437fb7da944d24b).
-
-- Its `Makefile` stages `miyoo/app` and `miyoo354/app`. The `MainUI` shim
-  dispatches on CPU type. `skeleton/BOOT/miyoo/app/miyoomini.sh` installs
-  `.tmp_update`; `skeleton/BOOT/common/updater` dispatches `SStar` to
-  `workspace/miyoomini/install/boot.sh`. We model **only the recurring
-  updater entry**, not that installer. No `MainUI` or `keymon` replacement,
-  bootloader environment edits, card tree deletion or respawn loop.
-- `workspace/all/paks/LessUI/platforms/miyoomini/init.sh` distinguishes
-  Plus by `/customer/app/axp_test` and 560p by `752x560` in fb0 modes. We
-  also require `/customer/app/MainUI`, `SStar` in `/proc/cpuinfo`, a known
-  panel, mounted `/mnt/SDCARD`, the matching updater and framebuffer/input
-  nodes. These are provisional checks, not proof the hardware is ready.
-  Missing prerequisites return control without starting the frontend.
-- [The platform](../platforms/miyoo/platform.sh) refuses known conflicting
-  system trees and unresolved `.prev` backups. It never refreshes the hook.
-  [The launcher](../platforms/miyoo/launch.sh) maps the card root to `Roms`,
-  `Saves/Retroflux` and `.userdata/miyoomini/Retroflux` through the LessUI
-  path variables. It passes `miyoomini` or `miyoominiplus`, with `560p`
-  appended for the larger panel, to `retroflux-miyoo --lessui`. Boot logs
-  go to `.userdata/miyoo/logs`. The Onion-only video experiment is not used.
-- The ARMv7 host has no `--device`/`RETROFLUX_READY` handshake yet. Install
-  once, leave subsequent archives untouched, and never substitute an exit
-  code for first presentation. The shared boot path requests shutdown after
-  launch, unlike a Tools or Onion App session.
+`dist/retroflux-boot-dev-miyoo.zip` contains `.tmp_update/runtime.sh`,
+`Retroflux.tar.gz` and `README.txt`. Deployment requires an empty directory.
+The system at `.retroflux/miyoo` includes `retroflux-miyoo` and optional
+`lib/`, not the SDK, Onion App, ROMs or AArch64 `shui`. Boot logs go under
+`.userdata/miyoo/logs`. The [launcher](../platforms/miyoo/launch.sh) uses
+`Roms`, `Saves/Retroflux` and `.userdata/miyoomini/Retroflux`, passing
+`miyoomini` or `miyoominiplus`, optionally suffixed `560p`. This does not
+target the A30 or Flip.
 
 ## Before any device boot trial
 
-1. Verify stock invocation, mount and working directory, return behavior,
-   model markers and recovery on a spare card. Check BusyBox, tar/gzip,
-   executable storage and private RAM space. `tools/discover.sh` reports
-   selected markers without invoking `axp_test` or dumping CPU serials.
-2. Establish who initializes LCD, input, audio, battery and power. LessUI's
-   `pre-init.sh` and `init.sh` perform hardware setup and start helpers;
-   exporting the same variables does **not** do that. Check the hard-float
-   loader, glibc and a compatible SDL 1.2 blitter, rotation, audio server and
-   preload requirements. Do not borrow Onion's running framebuffer or launch
-   another frontend over SSH. Confirm shutdown separately on each model.
-3. Add first-presentation support in the frontend before enabling upgrades.
-   Test failed-start rollback and interruption on fixtures first. A graphical
-   updater would also need an ARMv7 software-rendered port of `shui`.
+1. Establish an independent recovery procedure on a spare card. Verify the
+   actual firmware branch and model markers separately for each Mini and
+   panel. `tools/discover.sh` reports selected markers, not control flow.
+2. Identify a supported owner for display, charging, battery warnings,
+   controls, audio and shutdown before launching anything. The Plus has
+   `/lib/ld-linux-armhf.so.3` and glibc 2.28; still verify SDL rotation,
+   audio and save integrity in an attended session. Never start another
+   frontend over SSH or take over Onion's framebuffer.
+3. Keep upgrades disabled until the ARMv7 frontend can acknowledge first
+   presentation. Test interrupted installs and rollback on fixtures first.
+   A graphical updater would need an ARMv7 software-rendered `shui`.

@@ -87,7 +87,7 @@ EOF
 cat >"$bin/stop-test" <<'EOF'
 #!/bin/sh
 [ -f /boot-under-test ] && [ -f /record/calls ] && [ "$PPID" -gt 1 ] || exit 1
-echo shutdown-complete >>/record/calls
+echo test-stopped >>/record/calls
 kill -TERM "$PPID"
 EOF
 cat >"$work/shui" <<'EOF'
@@ -144,7 +144,7 @@ fresh() {
 	if [[ $family == miyoo ]]; then
 		sd=/mnt/SDCARD
 		vendor=$fixture/customer/app/MainUI
-		entry=$sd/.tmp_update/updater
+		entry=$sd/.tmp_update/runtime.sh
 		mkdir -p "${vendor%/*}" "$fixture/sys/class/graphics/fb0"
 		touch "$vendor" "$fixture/input/event0" "$fixture/fb0"
 		echo 'Hardware : SigmaStar SStar' >"$fixture/proc/cpuinfo"
@@ -194,11 +194,12 @@ boot() {
 	)
 	if [[ $family == miyoo ]]; then
 		args+=(--ro-bind "$fixture/customer" /customer --ro-bind-try "$fixture/fb0" /dev/fb0)
+		if [[ -e $fixture/record/fail-ram ]]; then args+=(--ro-bind "$fixture/record" /tmp); fi
 	fi
 	: >"$calls"
 	local rc=0
 	timeout 10s bwrap "${args[@]}" /bin/sh "$entry" "$@" 2>"$fixture/record/stderr" || rc=$?
-	if [[ $rc == 143 ]] && grep -qx shutdown-complete "$calls"; then return 0; fi
+	if [[ $rc == 143 ]] && grep -qx test-stopped "$calls"; then return 0; fi
 	return "$rc"
 }
 run_boot() {
@@ -275,7 +276,7 @@ common() {
 	absent shui
 	called "frontend --device device=$device version=new sd=$sd"
 	before frontend poweroff
-	called shutdown-complete
+	called test-stopped
 	if [[ ! -f $bin/busybox ]]; then called 'sleep 3600'; fi
 	absent killall
 	absent rfkill
@@ -628,6 +629,13 @@ EOF
 	absent poweroff
 }
 
+# /customer/main retries runtime.sh immediately if it returns. The sandbox
+# stops the waiting shell at its first long sleep, without a poweroff request.
+expect_miyoo_hold() {
+	run_boot
+	[[ $(<"$calls") == $'sleep 3600\ntest-stopped' ]] || fail 'expected a quiet wait, not a return or shutdown'
+}
+
 # Start at the candidate recurring hook from the actual package. No
 # MainUI shim, firmware installer, real ARM binaries or hardware services.
 miyoo_tests() {
@@ -649,7 +657,7 @@ EOF
 	local release model panel conflict
 	release=$(DIST_DIR="$work" tools/package.sh miyoo "$work/miyoo-build")
 	python3 -m zipfile -e "$release" "$work/miyoo-card"
-	chmod +x "$work/miyoo-card/.tmp_update/updater"
+	chmod +x "$work/miyoo-card/.tmp_update/runtime.sh"
 	for model in miyoomini miyoominiplus; do
 		for panel in '' 560p; do
 			fresh "install $model$panel"
@@ -657,7 +665,7 @@ EOF
 			if [[ $panel ]]; then echo 'U:752x560p-60' >"$fixture/sys/class/graphics/fb0/modes"; fi
 			run_boot
 			grep -qx "frontend $model$panel" "$calls" || fail 'incorrect Mini variant'
-			called shutdown-complete
+			called test-stopped
 			absent shui
 			absent keymon
 			absent stock
@@ -673,33 +681,42 @@ EOF
 	called 'frontend miyoominiplus560p'
 	[[ -f $card/Retroflux.tar.gz && ! -e $system.prev && $(<"$system/VERSION") == installed ]] || fail 'attempted update'
 
-	for conflict in cpu panel mount fb input updater .tmp_update/runtime.sh .system/miyoomini miyoo/app/MainUI miyoo354/app/MainUI .retroflux/miyoo.prev; do
+	for conflict in vendor ram cpu panel mount fb input runtime .tmp_update/updater .system/miyoomini miyoo/app/MainUI miyoo354/app/MainUI .retroflux/miyoo.prev; do
 		fresh "refuse $conflict"
 		case $conflict in
+		vendor) rm "$vendor" ;;
+		ram) touch "$fixture/record/fail-ram" ;;
 		cpu) echo sun8i >"$fixture/proc/cpuinfo" ;;
 		panel) echo 'U:1280x720p-60' >"$fixture/sys/class/graphics/fb0/modes" ;;
 		mount) : >"$fixture/proc/mounts" ;;
 		fb) rm "$fixture/fb0" ;;
 		input) rm "$fixture/input/event0" ;;
-		updater)
+		.tmp_update/updater) echo foreign >"$card/$conflict" ;;
+		runtime)
 			echo foreign >"$fixture$entry"
 			entry=/boot-under-test
 			;;
 		*) mkdir -p "$card/$conflict" ;;
 		esac
-		run_boot
-		[[ ! -s $calls && ! -e $system && -f $card/Retroflux.tar.gz ]] || fail 'unexpected boot or card change'
-		if [[ $conflict == updater ]]; then
-			grep -qx foreign "$card/.tmp_update/updater" || fail 'replaced foreign updater'
+		expect_miyoo_hold
+		[[ ! -e $system && -f $card/Retroflux.tar.gz ]] || fail 'unexpected install'
+		if [[ $conflict == runtime ]]; then
+			grep -qx foreign "$card/.tmp_update/runtime.sh" || fail 'replaced foreign runtime'
+		elif [[ $conflict == .tmp_update/updater ]]; then
+			grep -qx foreign "$card/$conflict" || fail 'replaced foreign updater'
 		fi
 	done
+	fresh 'no payload'
+	rm "$card/Retroflux.tar.gz"
+	expect_miyoo_hold
+	[[ ! -e $card/.userdata ]] || fail 'wrote logs without a payload'
+
 	fresh 'wrong ARM64 executable'
 	mkdir "$fixture/bad"
 	tar -xzf "$card/Retroflux.tar.gz" -C "$fixture/bad"
 	mv "$fixture/bad/retroflux-miyoo" "$fixture/bad/retroflux-handheld"
 	tar -czf "$card/Retroflux.tar.gz" -C "$fixture/bad" .
-	run_boot
-	absent poweroff
+	expect_miyoo_hold
 	[[ ! -e $system && ! -e $card/Retroflux.tar.gz ]] || fail 'did not reject incomplete Mini payload'
 }
 
