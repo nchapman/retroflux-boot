@@ -20,6 +20,7 @@ doesn't guarantee they're ready when the card hook runs.
 | 92–126 | Creates `/tmp/trimui_inputd`, configures LEDs, Bluetooth, USB and Wi-Fi policy. |
 | 129–207 | Enters the vendor UI/update loop. A `trimui/` directory on the card selects an alternate **whole application tree**, not just a launcher. |
 | 209–254 | Applies mixer settings and chooses the UDISK image or built-in UI. The latter uses `/usr/trimui/lib` and starts vendor helpers before MainUI. |
+| 256–273 | Optionally restarts the input daemon, then dispatches an encrypted game or runs `/tmp/cmd_to_run.sh` in the foreground and cleans up. The outer loop continues. |
 
 We package the composed script as `System/starts/retroflux.sh`. It is an
 ordinary child of the stock shell. On fallback **exit**, don't exec the parent
@@ -45,7 +46,42 @@ node and `axp2202-pek` power key were already present. `TRIMUI Player1`,
 absent at the hook and present after stock startup. We removed the probe,
 its log and the two empty directories it created. No internal firmware changed.
 
-## Why start one vendor helper?
+## What a stock Apps launch inherits
+
+On the built-in branch, `runtrimui.sh` requests the following helpers in
+order, in the background, using `pgrep` to skip existing processes. This is
+**not** a readiness check. It starts the first six from `/usr/trimui/bin`,
+then switches to `/usr/trimui/osd` for `trimui_osdd` and MainUI. The running
+processes used `LD_LIBRARY_PATH=/usr/trimui/lib`.
+
+| Helper | Evidence on this build |
+| --- | --- |
+| `keymon` | Opens the power key, initializes shared settings and runs the [power and battery workers](#holds-and-low-battery). Its volume and brightness paths invoke stock notification scripts. |
+| `trimui_inputd` | Supplies the virtual controller. Its GPIO polling thread skips normal event processing while `/tmp/system_suspend` exists (`0x401000`–`0x40101c`). That doesn't pause an emulator. |
+| `trimui_scened` | Watches the switch GPIO and invokes `scene.sh` and the Fn notification scripts. `/usr/trimui/scene/` was empty. |
+| `trimui_btmanager` | Requested by the launcher; the Bluetooth path in `hardwareservice` can also start it. Don't assume it runs continuously. |
+| `hardwareservice` | Polls `/tmp/system/` for requests including Wi-Fi, Bluetooth, rumble, LEDs, volume and brightness. The latter two handlers update shared settings (`0x401e70`–`0x401f74`). |
+| `musicserver` | Had the read end of the music widget FIFO `/tmp/trimui_music/widget_cmd` open. |
+| `trimui_osdd` | Held the write end of that FIFO, the virtual controller, framebuffer, display and G2D devices. The stock layout binds MENU+SELECT. The binary has input grab/release paths; widget scripts send commands to `hardwareservice`. |
+
+`/proc/sysvipc/shm` identified `keymon` as creator of a 92-byte segment
+(key `0x4e4f4d4b`). Its mapping and `libshmvar.so` appeared in `keymon`,
+`hardwareservice`, `trimui_osdd` and MainUI. `keymon` calls `InitKeyShm` and
+loads settings from `/mnt/UDISK/system.json` before starting its workers
+(`0x401e80`–`0x401efc`, `0x406818`). This establishes shared state, **not**
+that every consumer is required for Power. Conversely, an overlay without
+its command receivers isn't equivalent to the stock overlay. Don't write the
+segment, inject widget commands or start another copy of these services.
+
+`premainui.sh` clears two D-pad overrides before MainUI. After MainUI exits,
+`preload.sh` resets the CPU policy and removes `/tmp/stay_alive` and
+`/tmp/stay_awake` **before** app dispatch. Leave this sequence and the
+vendor command file to the parent. An Apps launcher should set its own
+working directory, run the frontend once and return. The script explains how
+Apps can inherit the helpers without competing with a live menu; we haven't
+captured the temporary command file for Retroflux.
+
+## Why the early hook starts only the input helper
 
 The fullscreen frontend needs a controller at initialization. On the running
 stock system:
@@ -73,6 +109,8 @@ not proof of correct button mappings or SDL access.
 | OS | `/etc/version` 1.1.1, `/etc/openwrt_version` 4.0.0, Linux 4.9.191 AArch64, device tree `sun50iw10`. The `Trimui Brick` string in `/usr/trimui/bin/MainUI` matched the boot predicate. |
 | Storage | `/mnt/SDCARD` vfat, `/mnt/UDISK` ext4, `/tmp` tmpfs; mounted read-write without `noexec`. The probe wrote a log, not a package or update. |
 | Shell | BusyBox 1.27.2. A pipe-only tar/gzip test listed `/etc/version` as a regular member and compared its extracted stdout byte-for-byte. This did not unpack a release onto FAT. |
+| Trial tools | `mktemp`, `pidof`, `cmp`, `strings`, `tar`, `gzip`, `sync` and `poweroff` were in the vendor search path; `timeout`, `setsid` and `stat` were not. Don't copy the RG trial's timeout wrapper verbatim. |
+| Thermal | CPU, GPU and DDR thermal zones enabled; two passive and one critical CPU trip points exposed, plus an AXP2202 battery zone. No load or trip test. |
 | Libraries | `/lib/ld-linux-aarch64.so.1`, glibc 2.33, `/usr/trimui/lib/libSDL2-2.0.so.0` (2.30.8), `/usr/lib/libasound.so.2`. Both local release ELFs request this loader and GLIBC versions through 2.28; the named dependencies are present. This is not a loader test on stock. |
 | Video | `fb0` mode 1024×768 at 60 Hz, 32 bpp. `1024,16384` is the **virtual** size. `pvrsrvkm` and `dc_sunxi` loaded; MainUI mapped PowerVR WSEGL, EGL and GLESv2 and held `/dev/dri/renderD128` and `/dev/disp`. Don't assume Mali or a KMS connector. |
 | Audio | ALSA card `audiocodec`; MainUI held the playback PCM and control device. The early hook precedes the stock mixer commands. |
@@ -137,9 +175,28 @@ another DHCP lease (`0x4028a0`, `0x402138`, `0x403704`, `0x404e08`). SSH can
 drop even without kernel suspend. Check the current address on the handheld
 before reconnecting; an address change alone doesn't tell us why it changed.
 
-Stock `keymon` is the first candidate to evaluate, not a service to start
-blindly alongside a custom listener. Check its dependencies and long-press
-and low-battery behavior before deciding what to run at the early hook.
+### Holds and low battery
+
+The same `keymon` build contains at least two shutdown paths. These are static
+findings, **not** instructions to exercise either path:
+
+- The held-key worker compares elapsed monotonic time with 1499 and 5999 ms
+  (`0x402c84`–`0x402cf4`, `0x402dfc`–`0x402ee4`). From 1.5 seconds it can
+  look up `cmd_to_run.sh` and invoke `kill_apps.sh`, which walks descendants
+  and uses `SIGKILL`. It can also hide the overlay. From 6 seconds it touches
+  `/tmp/poweroff_flag` and requests `poweroff`. A hold isn't a clean Quit or
+  a save opportunity. The early hook has no stock Apps command tree.
+- With battery status not `Charging` and USB offline, the routine worker
+  periodically reads AXP2202 `capacity`. At 10% or less it has LED and
+  on-screen warning paths; at 1% or less it goes straight to the flag and
+  `poweroff` (`0x402980`–`0x402ad4`, `0x402bf8`–`0x402c30`, `0x4057c0`,
+  `0x405860`, `0x405fa0`). The notification script writes a toast for
+  `trimui_osdd`. Shutdown code alone doesn't establish visible warnings.
+
+These are reasons to retain stock policy under Apps and to evaluate stock
+`keymon` first at any earlier entry point. They don't establish safe startup
+before the vendor's mixer, USB, radio and LED setup or safe shutdown during
+an update.
 
 LessUI is a comparison, not evidence of stock behavior. At `0a55d5c1`, its
 [tg5040 startup](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/all/paks/LessUI/platforms/tg5040/init.sh#L66-L92)
@@ -148,35 +205,36 @@ then launches its own `keymon.elf`. Its [common sleep path](https://github.com/l
 calls `PWR_fauxSleep`; the [Brick backlight code](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/tg5040/platform/platform.c#L328-L338)
 sets brightness to zero. Neither establishes a need to emulate sleep.
 
-### Next checks, not yet run
+### Next Apps checks, not yet run
 
-1. **Read-only first.** Compare running helpers, input readers and the presence
-   of `/tmp/stay_alive` in MainUI and a bundled app. Don't start, stop or
-   duplicate helpers.
-2. **Attended, with permission.** Start in MainUI with no game running. After
-   a short tap, allow 20–30 seconds with the screen dark before tapping to wake
-   so the worker has time to request `mem`. If successful, compare a bundled
-   app. Record charging state, boot ID, process IDs and suspend counters before
-   and after each test. Look for `mem` entry, time suspended and
-   resume in kernel logs. A new boot ID means reboot; an unchanged ID, dark
-   screen or SSH disconnect alone doesn't prove suspend. If wake fails or the
-   device powers off, stop. Don't test a long hold or drain the battery.
-3. **For a repeat Retroflux test**, keep the app open across both snapshots.
-   Compare the frontend PID and active ALSA playback before and after wake.
-   Check that PowerVR draws again, input and volume work, and wake doesn't
-   trigger another sleep. Use isolated saves and avoid writes in progress.
-   Test the early boot environment separately, only with approval.
+1. With permission, observe a manual launch while Retroflux is still open.
+   Check its parent, helper PIDs, input readers and sleep flags. Verify clean
+   MENU exit at the library root and return to MainUI. Repeat with an isolated
+   fullscreen `--device` build before drawing conclusions about boot.
+2. **Screen off only:** in a separate attended test, compare a visible game
+   timer or repeatable animation before and after a few seconds dark. Check
+   for no new kernel suspend. Did play continue while controls were unavailable?
+   The frontend pauses on SDL focus loss; we don't know whether that occurs.
+3. **Real sleep:** separately allow 20–30 seconds dark. Keep Retroflux open
+   across both snapshots. Record charging state, boot ID, frontend and helper
+   PIDs, active PCM and suspend counters. Require kernel `mem` entry, duration
+   and resume. Check video, audible playback, controls, volume and no immediate
+   re-sleep. A dark screen or SSH loss alone doesn't count.
+
+Use isolated saves, never during a write. Each power test requires separate
+approval. Stop on failed wake or unexpected shutdown; don't test long holds
+or deliberately discharge the battery.
 
 ## Remaining on-device checks
 
-1. Before a boot trial, arrange an attended test with a backed-up spare card
-   and recovery by removing it. Don't depend on SSH or USB surviving early boot.
+1. Resolve the [boot prerequisites](../PLAN.md#10-staged-hardware-plan) first.
+   The input-only hook skips the stock workers and warnings described above.
+   Use a backed-up spare card with recovery by removing it. Don't depend on
+   SSH or USB surviving early boot.
 2. Verify archive extraction and controller readiness with the packaged hook
    on a cold boot. The logging probe only tested entry and return to stock.
 3. Check first presentation, buttons, sound at safe volume, power key, battery
-   protection and thermal behavior. The input helper alone may not provide
-   these functions. Verify what the missing `keymon` and `hardwareservice`
-   normally do before relying on extended operation.
+   protection and thermal behavior.
 4. Verify Quit actually powers off, removal restores stock and a failed update
    recovers. Don't substitute raw PMIC writes for a failed shutdown test.
 

@@ -10,22 +10,35 @@ Retroflux stays what it is — an emulation frontend and its crates. This projec
 consumes its binary and depends on `retroflux-ui`; retroflux never learns what
 an update or boot message is.
 
-First two families: **TrimUI Brick** (`tg5040`) and **Anbernic RG35XX Plus**
-(`rg35xxplus`). Host scaffold and ARM smoke tests implemented. A logging-only
-[Brick firmware 1.1.1 hook](docs/brick.md#what-ran-at-the-card-hook) ran and
-returned to stock. Neither packaged boot path has been verified on hardware.
+**Prove the session under stock Apps before replacing a menu.** The hardware
+references are the [TrimUI Brick](docs/brick.md) and [Anbernic RG40XX V](docs/rg40xxv.md).
+The two boot packages are for the Brick (`tg5040`) and **RG35XX Plus**
+(`rg35xxplus`), not the V. Only a Brick logging probe has run at boot;
+neither package is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
 
 ## 1. Shape
 
 ```
-stock firmware
-  └─▶ boot.sh (shell, one per family)              ← owns the sequence
-        handoff · device detect · storage · session prerequisites · update · run frontend · request shutdown
-        │
-        └─ calls shui (Rust, this repo, retroflux-ui) whenever a screen is needed   ← owns pixels
-              message · progress · list
-        └─ execs payload/launch.sh → retroflux-brick --device (built by retroflux)
+stock Linux + vendor launcher
+  ├─ Apps → model-specific launcher → frontend → return to caller
+  └─ boot hook (boot.sh)
+       ├─ check prerequisites → update with shui when available
+       ├─ payload/launch.sh → frontend
+       └─ on return: resolve trial, sync, request shutdown
 ```
+
+The two entry points share a **frontend contract**, not a supervisor.
+An Apps script must never source `boot/main.sh`, install an update or power
+off on exit. Boot fallback is only for failures **before** a frontend
+session. A successful first swap is an update signal, not evidence of working
+controls, sound, power handling or save integrity.
+
+| Session | What stock provides | What Embedded should own |
+| --- | --- | --- |
+| [Brick Apps](docs/brick.md#what-a-stock-apps-launch-inherits) | Vendor input, `keymon`, settings and overlay survive the menu handoff. Power reached `mem` in the existing `--local` trial. | Isolated `--device` launch and return. No second input or Power service. |
+| [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
+| [Brick boot](docs/brick.md#what-ran-at-the-card-hook) | Hardware nodes, but the synchronous hook blocks later initialization. | Currently only waits for the virtual controller or starts `trimui_inputd`. **Not a complete session.** Resolve §10 before shipping. |
+| Anbernic boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
 
 Rules:
 
@@ -37,16 +50,18 @@ Rules:
   before shui exists on the card; the vendor boot logo stays up. Every other
   screen is drawn by shui with the same toolkit, fonts and look as the app.
 - **No boot-partition or boot-image writes.** No bootlogo replacement.
-- **One directory per family.** `platforms/<family>/` holds its facts, hooks and
-  handoff files. Adding a family touches nothing else.
+- **Group new launchers by vendor** (`platforms/anbernic/`, `platforms/trimui/`),
+  with explicit model checks and exceptions in the scripts. Keep the existing
+  boot directory names, package IDs and on-card paths stable.
 - **Retroflux knows only its environment and first presentation** (§9).
-- **No system tuning at launch.** No CPU, GPIO, mixer, radio, module,
-  framebuffer or PMIC changes. Start only the Brick's vendor input helper
-  if needed; see the evidence in [the firmware audit](docs/brick.md).
+- **Keep hardware policy with the vendor.** No direct CPU, GPIO, mixer,
+  radio, module, framebuffer or PMIC tuning. Don't start services just because
+  they appear in a process list, or kill processes by name. Require a known
+  owner for each action in each launch mode.
 
 ## 2. What LessUI taught us (kept / dropped)
 
-Kept: the Anbernic `dmenu.bin` on TF1; "the archive finishes the install" so first install and
+Kept for boot packages: the Anbernic `dmenu.bin` on TF1; "the archive finishes the install" so first install and
 update are one path; backup → extract → rollback; the Anbernic TF1/TF2 rule;
 power off when the app exits, never fall through to stock mid-session; logs on
 the card; running the bootstrap from RAM before modifying the card; shui's
@@ -256,43 +271,60 @@ generated boot scripts, cross-build cache and archives are not tracked.
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.
 
-## 10. Phases
+## 10. Staged hardware plan
 
-0. **Scaffold**: repo, tasks, shell (`compose.sh`, both `platform.sh`, `lib.sh`,
-   `main.sh`), `package.sh`, `deploy.sh`, tests with stub shui and payload;
-   `shui` crate skeleton with `cli.rs`, `--headless`, unit tests.
-   Exit: `mise run check` green.
-1. **shui screens**: window + GLES + joystick, `message`/`progress`/`list`,
-   desktop loop, cross-build, QEMU smoke. Exit: each screen looks right at
-   1024×768; `shui:smoke` passes.
-2. **Brick on hardware**: verify the minimal stock handoff and
-   package against `../retroflux/target/brick`. Exit on a
-   stock Brick: fresh install boots Retroflux; archive update shows progress and
-   works; Quit powers off; removing our startup hook boots stock; logs on card.
-3. **RG35XX Plus**: after the frontend port — `rg35xxplus/platform.sh`, shui
-   input table, packaging on a Plus with TF1+TF2 and TF1-only.
+Host packaging, rollback, shui and headless ARM smoke tests exist. The gates
+below are per device and firmware, not a single family-wide sign-off. Use
+attended, separately approved trials with isolated games and saves. No boot
+changes, power tests or installs are implied by this plan.
 
-Later: boot menu via `list` (hold MENU). Investigate missing hardware
-behavior only after measuring the stock firmware.
+1. **Verify a full Apps session.** Observe a manual launch, game, Quit Game,
+   MENU at the library root and a working stock menu afterwards. Check clean
+   exit before any deadline, helper lifetimes, save reload and no leftover
+   processes. On Brick compare the existing `--local` run with a separate
+   fullscreen `--device` trial. On the V keep the [trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package)
+   unchanged: status 124 verified timeout, not Quit.
+2. **Separate power policy from gameplay.** On Brick distinguish [LCD off
+   from real suspend](docs/brick.md#next-apps-checks-not-yet-run). If gameplay
+   advances in the dark, investigate a pause/resume signal to the shared host,
+   not a second suspend request. On the V, [direct `mem` worked](docs/rg40xxv.md#manual-suspend-during-gameplay)
+   but taps did nothing in both tested apps. Check for a vendor-supported
+   trigger first. Only consider a V-only, session-scoped observer if it can
+   coexist with the helper's hold and low-voltage shutdown. Our own release
+   event doesn't prove the helper cleared its held flag. Without that proof
+   and wake-event suppression, leave taps unsupported. No common listener.
+3. **Decide whether boot is viable.** Prefer an entry after stock setup if
+   one can be verified without replacing firmware. Otherwise, on Brick map
+   every skipped step to a safe prerequisite or an explicit limitation.
+   Evaluate stock `keymon` with `trimui_inputd` first, not a clone of
+   `runtrimui.sh`. Account for settings, warning display and its dependencies,
+   mixer readiness, radios, thermal protection and shutdown during updates.
+   On the V resolve MCU and volume-helper ownership outside `.next`, use
+   `/run` for private RAM files and verify fallback to the original binary.
+   If essential policy can't be preserved, keep that device Apps-only.
+4. **Prove boot and recovery on a spare card.** First verify prerequisites
+   and return to stock without an update. Then separately test cold install,
+   fullscreen input and sound, Quit to orderly shutdown, update progress,
+   failed-trial rollback and removal of our hook. Confirm user data survives.
+   Don't count on SSH, USB or a second launcher for recovery.
 
-## 11. Verify on hardware (first contact)
+## 11. Verification criteria
 
-- Both: run `tools/discover.sh` manually on stock firmware first. Verify model
-  tokens, command availability (`mktemp`, `cmp`, `strings`, `tar`, `poweroff`),
-  mount execution flags, stock daemons and input/display/audio interfaces.
-- Brick: Power triggered a verified `mem` cycle with [Retroflux under stock
-  Apps](docs/brick.md#retroflux-under-stock-apps). Preserve stock handling
-  there. Evaluate `keymon` dependencies separately for the early card hook,
-  which runs before both `keymon` and MainUI.
-- Anbernic: the [RG40XX V audit](docs/rg40xxv.md) found a TF1 override in
-  `dmenu_ln` on build `20260521`. Game Boy playback, sound and volume buttons
-  worked under Apps. [Real suspend](docs/rg40xxv.md#open-power-during-an-apps-session)
-  worked from the stock menu and by direct request in the Retroflux library
-  and during gameplay. Short taps did nothing in Clock or Retroflux. Resolve
-  Apps power handling before replacing the menu. Independently check the
-  Plus launcher, `tar` with gzip and TF2 mounts.
-- Both: `tar.gz` size is fine once cores are included (7z would bring back a
-  bundled binary — last resort).
+- **Sleep:** never during a save or update. Compare boot ID, suspend counters,
+  kernel `mem` duration and resume, frontend/helper PIDs and active PCM. Check
+  video, input, volume and **audible** recovery, no unintended second sleep
+  and clean exit. A running PCM or a disconnected SSH session isn't sufficient. Stop
+  on failed wake or unexpected shutdown. Don't force low battery or thermal
+  trips, or infer tested shutdown behavior from static analysis.
+- **Frontend:** keep save recovery ([#21](https://github.com/nchapman/retroflux/issues/21)),
+  audio transitions ([#20](https://github.com/nchapman/retroflux/issues/20))
+  and any required game pause/input reset in Retroflux. Don't delete saves,
+  change mixer settings or suspend the frontend process to mask problems.
+- **New models:** inspect stock first. Verify model tokens, launcher and
+  fallback, commands, `tar` with gzip, executable mounts, temporary storage,
+  helpers, input, display and audio. The Plus needs its own frontend port,
+  shui input map and TF1-only and TF1+TF2 tests; don't relax its model guard
+  or reuse the V's results as proof.
 
 ## 12. Decisions (change here if you disagree)
 
