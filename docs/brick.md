@@ -81,6 +81,27 @@ working directory, run the frontend once and return. The script explains how
 Apps can inherit the helpers without competing with a live menu; we haven't
 captured the temporary command file for Retroflux.
 
+### Why starting `keymon` early isn't a passive probe
+
+Static analysis of the [audited binary](#stock-keymon-screen-off-first-kernel-suspend-later)
+shows side effects beyond handling Power:
+
+- Before opening input devices, it checks `/usr/trimui/fnkeys/f1key_launch`
+  and `f2key_launch` and passes the first line of each readable file to
+  `system()` (`0x401e14`, `0x403c40`–`0x403d20`). Neither file was present
+  on this Brick when checked in MainUI. Check the target device
+  before changing start order. Don't restart `keymon` as a readiness test.
+- With no device argument it scans `/dev/input` and watches for changes
+  (`0x401ff0`–`0x4020a8`, `0x402f28`, `0x404fb0`). This explains how it can
+  start before `trimui_inputd`. A power-key reader and a working SDL
+  controller are separate checks.
+- The volume-button path updates shared state, calls the mixer directly,
+  requests an overlay notification and can write `/mnt/UDISK/system.json`
+  (`0x404744`–`0x40478c`, `0x405718`, `0x4075d8`). A fallback can rewrite
+  the whole settings file (`0x404d3c`, `0x407858`). The overlay displays
+  feedback; it isn't what applies the volume. Isolating Retroflux saves on
+  the card does **not** isolate stock settings. Leave persistence to stock.
+
 ## Why the early hook starts only the input helper
 
 The fullscreen frontend needs a controller at initialization. On the running
@@ -192,6 +213,10 @@ findings, **not** instructions to exercise either path:
   `poweroff` (`0x402980`–`0x402ad4`, `0x402bf8`–`0x402c30`, `0x4057c0`,
   `0x405860`, `0x405fa0`). The notification script writes a toast for
   `trimui_osdd`. Shutdown code alone doesn't establish visible warnings.
+
+Neither `poweroff` call site waits for a frontend save or calls `sync`
+itself. The system shutdown sequence is separate; don't assume our normal
+post-exit cleanup or trial finalization runs on these paths.
 
 These are reasons to retain stock policy under Apps and to evaluate stock
 `keymon` first at any earlier entry point. They don't establish safe startup
