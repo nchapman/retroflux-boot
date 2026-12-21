@@ -196,8 +196,8 @@ Two findings belong to the shared frontend, not the shell:
 Direct kernel suspend worked in both the [library](#manual-suspend-from-the-retroflux-library)
 and [gameplay](#manual-suspend-during-gameplay) without frontend changes.
 The missing behavior in Apps is the short-press trigger. No listener is
-installed. The [Brick investigation](brick.md#power-and-suspend-investigation)
-needs to establish both capabilities independently.
+installed. In contrast, [Retroflux under stock Apps on the Brick](brick.md#retroflux-under-stock-apps)
+suspended from the button with stock `keymon` running.
 
 ### Short-press tests
 

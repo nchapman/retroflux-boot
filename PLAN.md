@@ -280,9 +280,10 @@ behavior only after measuring the stock firmware.
 - Both: run `tools/discover.sh` manually on stock firmware first. Verify model
   tokens, command availability (`mktemp`, `cmp`, `strings`, `tar`, `poweroff`),
   mount execution flags, stock daemons and input/display/audio interfaces.
-- Brick: [investigate stock Power handling](docs/brick.md#power-and-suspend-investigation)
-  before adding a listener. The kernel advertises `mem`, but neither suspend
-  nor wake is verified. The early card hook precedes both MainUI and `keymon`.
+- Brick: Power triggered a verified `mem` cycle with [Retroflux under stock
+  Apps](docs/brick.md#retroflux-under-stock-apps). Preserve stock handling
+  there. Evaluate `keymon` dependencies separately for the early card hook,
+  which runs before both `keymon` and MainUI.
 - Anbernic: the [RG40XX V audit](docs/rg40xxv.md) found a TF1 override in
   `dmenu_ln` on build `20260521`. Game Boy playback, sound and volume buttons
   worked under Apps. [Real suspend](docs/rg40xxv.md#open-power-during-an-apps-session)

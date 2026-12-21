@@ -1,8 +1,8 @@
 # TrimUI Brick: stock firmware 1.1.1
 
-Evidence from **one Brick**: read-only inspection with stock MainUI running
-and a temporary logging-only card hook. Stock startup continued normally after
-the probe. Neither the packaged boot runner nor the Retroflux frontend has
+Evidence from **one Brick**: stock MainUI inspection, a temporary logging-only
+card hook and a [Retroflux Apps session](#retroflux-under-stock-apps). Stock
+startup continued normally after the probe. The packaged boot runner hasn't
 run on this device. Recheck the hook on other firmware versions.
 
 ## Where to enter and how to return
@@ -76,23 +76,42 @@ not proof of correct button mappings or SDL access.
 | Libraries | `/lib/ld-linux-aarch64.so.1`, glibc 2.33, `/usr/trimui/lib/libSDL2-2.0.so.0` (2.30.8), `/usr/lib/libasound.so.2`. Both local release ELFs request this loader and GLIBC versions through 2.28; the named dependencies are present. This is not a loader test on stock. |
 | Video | `fb0` mode 1024×768 at 60 Hz, 32 bpp. `1024,16384` is the **virtual** size. `pvrsrvkm` and `dc_sunxi` loaded; MainUI mapped PowerVR WSEGL, EGL and GLESv2 and held `/dev/dri/renderD128` and `/dev/disp`. Don't assume Mali or a KMS connector. |
 | Audio | ALSA card `audiocodec`; MainUI held the playback PCM and control device. The early hook precedes the stock mixer commands. |
-| Power | `ondemand` governor, frequencies 408–2000 MHz; AXP2202 battery and USB power supplies, `freeze` and `mem` sleep states. `/sbin/poweroff` is BusyBox. The init shutdown sequence includes `K99umount`. No suspend, register access or shutdown was attempted. |
+| Power | `ondemand` governor, frequencies 408–2000 MHz; AXP2202 battery and USB power supplies, `freeze` and `mem` sleep states. `/sbin/poweroff` is BusyBox. The init shutdown sequence includes `K99umount`. One stock Apps suspend verified below; no register access or shutdown test. |
 
 ## Power and suspend investigation
 
-**The Brick advertises `mem`; we haven't verified a suspend or wake.** On the
-[RG40XX V](rg40xxv.md#open-power-during-an-apps-session), a short tap worked
-in the menu but not in Apps, even though Retroflux resumed from a direct
-`mem` request. Test the kernel and the button handler separately here too.
-The Brick's early hook also runs **before** the vendor UI helpers, unlike an
-app launched from MainUI. A working MainUI shortcut may not exist at the hook.
+**Power triggered real `mem` suspend and wake with Retroflux under stock
+Apps.** Unlike the [RG40XX V](rg40xxv.md#open-power-during-an-apps-session),
+the Brick didn't need a direct kernel request for this test. Don't add a
+second Power handler to the Apps launcher. The [early card hook](#what-ran-at-the-card-hook)
+runs **before** stock `keymon` starts, so the same behavior isn't guaranteed
+there.
 
 With stock MainUI running, both `keymon` and MainUI held `axp2202-pek`
 (`event1` on this boot, advertising only `KEY_POWER`, code 116). `trimui_osdd`
 held the virtual controller and `trimui_inputd` held `/dev/uinput`. The PMIC's
 `power/wakeup` was enabled and its power-key device tree node specified both
-wake edges. `/sys/kernel/debug/suspend_stats` was readable with zero successes
-and zero failures on this boot. No debug mount or settings change was needed.
+wake edges. `/sys/kernel/debug/suspend_stats` was readable without a debug
+mount or settings change.
+
+### Retroflux under stock Apps
+
+The owner launched Retroflux from MainUI and reported Power worked as expected.
+`/mnt/SDCARD/Apps/Retroflux/launch.sh` runs `retroflux-brick --local` against
+its own `test` directory. It doesn't start a power helper. This was **not** a
+boot-hook or `--device` trial.
+
+- The boot ID stayed the same. Successful suspends went from 0 to 1, with
+  zero failures. The kernel logged `PM: Suspending system (mem)`, `Suspended
+  for 26.149 seconds`, display resume and `PM: suspend exit`.
+- Wi-Fi disconnected 10.28 seconds before kernel suspend entry, consistent
+  with the delay below. It reconnected with the same IP address this time.
+- Stock `keymon`, `trimui_inputd`, `hardwareservice` and `trimui_osdd` kept
+  their PIDs. By the follow-up snapshot MainUI was back with a new PID and
+  Retroflux had exited. We couldn't compare the game's PID or PCM across wake.
+- The Game Boy session log recorded one stall and three audio xruns, with no
+  underruns, drops or timeouts. It didn't timestamp those events or establish
+  whether audio was playing at suspend or glitched on wake.
 
 ### Stock `keymon`: screen off first, kernel suspend later
 
@@ -141,14 +160,11 @@ sets brightness to zero. Neither establishes a need to emulate sleep.
    resume in kernel logs. A new boot ID means reboot; an unchanged ID, dark
    screen or SSH disconnect alone doesn't prove suspend. If wake fails or the
    device powers off, stop. Don't test a long hold or drain the battery.
-3. **Only after a separately approved Retroflux trial.** Start at the library.
-   If a tap does nothing, treat a direct suspend as a separate test requiring
-   approval and a known wake path. Check the same process resumes, PowerVR
-   draws again, controls and volume work, and wake doesn't trigger another
-   sleep. Test gameplay separately with isolated saves and no write in progress.
-   Compare active ALSA playback before and after and ask about audible glitches;
-   opening audio after wake is a different test. Don't add a listener until
-   we know which stock behavior needs replacing at the hook.
+3. **For a repeat Retroflux test**, keep the app open across both snapshots.
+   Compare the frontend PID and active ALSA playback before and after wake.
+   Check that PowerVR draws again, input and volume work, and wake doesn't
+   trigger another sleep. Use isolated saves and avoid writes in progress.
+   Test the early boot environment separately, only with approval.
 
 ## Remaining on-device checks
 
