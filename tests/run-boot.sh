@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise the shipped scripts, never the host's mounts, devices or services.
-# Usage: tests/run-boot.sh [--busybox] [tg5040|rg35xxplus|rg40xxv]
+# Usage: tests/run-boot.sh [--busybox] [tg5040|rg35xxplus|rg40xxv|miyoo]
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -141,7 +141,17 @@ fresh() {
 	calls=$fixture/record/calls
 	: >"$calls"
 	: >"$fixture/record/stderr"
-	if [[ $family == tg5040 ]]; then
+	if [[ $family == miyoo ]]; then
+		sd=/mnt/SDCARD
+		vendor=$fixture/customer/app/MainUI
+		entry=$sd/.tmp_update/updater
+		mkdir -p "${vendor%/*}" "$fixture/sys/class/graphics/fb0"
+		touch "$vendor" "$fixture/input/event0" "$fixture/fb0"
+		echo 'Hardware : SigmaStar SStar' >"$fixture/proc/cpuinfo"
+		echo 'U:640x480p-60' >"$fixture/sys/class/graphics/fb0/modes"
+		echo "/dev/mmcblk0p1 $sd vfat rw 0 0" >"$fixture/proc/mounts"
+		cp -R "$work/miyoo-card/." "$fixture$sd/"
+	elif [[ $family == tg5040 ]]; then
 		sd=/mnt/SDCARD
 		vendor=$fixture/trimui/bin/MainUI
 		printf '\177ELF\0Trimui Brick\0' >"$vendor"
@@ -182,6 +192,9 @@ boot() {
 		--ro-bind "$fixture/proc" /proc --bind "$fixture/record" /record
 		--bind "$fixture/mnt" /mnt --ro-bind "$fixture/trimui" /usr/trimui
 	)
+	if [[ $family == miyoo ]]; then
+		args+=(--ro-bind "$fixture/customer" /customer --ro-bind-try "$fixture/fb0" /dev/fb0)
+	fi
 	: >"$calls"
 	local rc=0
 	timeout 10s bwrap "${args[@]}" /bin/sh "$entry" "$@" 2>"$fixture/record/stderr" || rc=$?
@@ -615,7 +628,82 @@ EOF
 	absent poweroff
 }
 
-if (($# == 0)); then set -- tg5040 rg35xxplus rg40xxv; fi
+# Start at the candidate recurring hook from the actual package. No
+# MainUI shim, firmware installer, real ARM binaries or hardware services.
+miyoo_tests() {
+	mkdir "$work/miyoo-build"
+	cat >"$work/miyoo-build/retroflux-miyoo" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$#" = 1 ] && [ "$1" = --lessui ] || exit 2
+[ "$PWD" = /mnt/SDCARD/.retroflux/miyoo ] && [ "$PWD" = "$RETROFLUX_SYSTEM" ] || exit 3
+[ "$LESSUI_PLATFORM" = miyoomini ] && [ "$LESSUI_DEVICE" = "$RETROFLUX_DEVICE" ] || exit 4
+[ "$SDCARD_PATH" = /mnt/SDCARD ] && [ "$SAVES_PATH" = "$SDCARD_PATH/Saves" ] || exit 5
+[ "$USERDATA_PATH" = "$SDCARD_PATH/.userdata/miyoomini" ] || exit 6
+[ "$GFX_FLIPWAIT:$GFX_BLOCKING:$SDL_HIDE_BATTERY" = 1:1:1 ] || exit 7
+[ "$LD_LIBRARY_PATH" = "$PWD/lib:/lib:/config/lib:/customer/lib" ] || exit 8
+[ -z "${RETROFLUX_READY:-}" ] || exit 9
+echo "frontend $LESSUI_DEVICE" >>/record/calls
+exit 3
+EOF
+	local release model panel conflict
+	release=$(DIST_DIR="$work" tools/package.sh miyoo "$work/miyoo-build")
+	python3 -m zipfile -e "$release" "$work/miyoo-card"
+	chmod +x "$work/miyoo-card/.tmp_update/updater"
+	for model in miyoomini miyoominiplus; do
+		for panel in '' 560p; do
+			fresh "install $model$panel"
+			if [[ $model == miyoominiplus ]]; then touch "$fixture/customer/app/axp_test"; fi
+			if [[ $panel ]]; then echo 'U:752x560p-60' >"$fixture/sys/class/graphics/fb0/modes"; fi
+			run_boot
+			grep -qx "frontend $model$panel" "$calls" || fail 'incorrect Mini variant'
+			called shutdown-complete
+			absent shui
+			absent keymon
+			absent stock
+			[[ -x $system/retroflux-miyoo && ! -e $card/Retroflux.tar.gz ]] || fail 'failed Mini install'
+			[[ ! -e $system/shui && ! -e $system/retroflux-handheld ]] || fail 'unexpected ARM64 payload'
+		done
+	done
+
+	scenario='keep the installed version until first-frame signaling exists'
+	cp "$work/miyoo-card/Retroflux.tar.gz" "$card/"
+	echo installed >"$system/VERSION"
+	run_boot
+	called 'frontend miyoominiplus560p'
+	[[ -f $card/Retroflux.tar.gz && ! -e $system.prev && $(<"$system/VERSION") == installed ]] || fail 'attempted update'
+
+	for conflict in cpu panel mount fb input updater .tmp_update/runtime.sh .system/miyoomini miyoo/app/MainUI miyoo354/app/MainUI .retroflux/miyoo.prev; do
+		fresh "refuse $conflict"
+		case $conflict in
+		cpu) echo sun8i >"$fixture/proc/cpuinfo" ;;
+		panel) echo 'U:1280x720p-60' >"$fixture/sys/class/graphics/fb0/modes" ;;
+		mount) : >"$fixture/proc/mounts" ;;
+		fb) rm "$fixture/fb0" ;;
+		input) rm "$fixture/input/event0" ;;
+		updater)
+			echo foreign >"$fixture$entry"
+			entry=/boot-under-test
+			;;
+		*) mkdir -p "$card/$conflict" ;;
+		esac
+		run_boot
+		[[ ! -s $calls && ! -e $system && -f $card/Retroflux.tar.gz ]] || fail 'unexpected boot or card change'
+		if [[ $conflict == updater ]]; then
+			grep -qx foreign "$card/.tmp_update/updater" || fail 'replaced foreign updater'
+		fi
+	done
+	fresh 'wrong ARM64 executable'
+	mkdir "$fixture/bad"
+	tar -xzf "$card/Retroflux.tar.gz" -C "$fixture/bad"
+	mv "$fixture/bad/retroflux-miyoo" "$fixture/bad/retroflux-handheld"
+	tar -czf "$card/Retroflux.tar.gz" -C "$fixture/bad" .
+	run_boot
+	absent poweroff
+	[[ ! -e $system && ! -e $card/Retroflux.tar.gz ]] || fail 'did not reject incomplete Mini payload'
+}
+
+if (($# == 0)); then set -- tg5040 rg35xxplus rg40xxv miyoo; fi
 for family in "$@"; do
 	case $family in
 	tg5040)
@@ -629,6 +717,7 @@ for family in "$@"; do
 		anbernic_tests
 		;;
 	rg40xxv) app_tests ;;
+	miyoo) miyoo_tests ;;
 	*)
 		echo "Unknown family: $family" >&2; exit 1
 		;;

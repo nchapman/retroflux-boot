@@ -33,15 +33,22 @@ main() {
 		resume_stock "$@"
 	fi
 	export LD_LIBRARY_PATH="$SYSTEM/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-	if [ -f "$ARCHIVE" ] && [ ! -e "$PREV" ]; then apply_update; fi
+	if [ -f "$ARCHIVE" ] && [ ! -e "$PREV" ]; then
+		if [ "$TRIALS" = no ] && [ -e "$SYSTEM" ]; then
+			log 'deferring update: frontend lacks first-frame signaling'
+		else
+			apply_update
+		fi
+	fi
 	if [ ! -x "$SYSTEM/$ENTRY" ] && [ ! -d "$PREV" ]; then
 		log "no payload in $SYSTEM; starting stock"
 		resume_stock "$@"
 	fi
 
 	# Keep the known-good handoff during a trial. Install it immediately on
-	# first boot, where no previous system exists.
-	if [ ! -d "$PREV" ]; then handoff || log 'could not refresh boot handoff'; fi
+	# first boot, where no previous system exists. First-install-only
+	# platforms always keep the original card hook.
+	if [ "$TRIALS" = yes ] && [ ! -d "$PREV" ]; then handoff || log 'could not refresh boot handoff'; fi
 	unset RETROFLUX_READY
 	export RETROFLUX_DEVICE RETROFLUX_STORAGE="$STORAGE" RETROFLUX_SYSTEM="$SYSTEM"
 	mkdir -p "$STORAGE/Roms" "$STORAGE/Saves" "$STORAGE/Bios" 2>/dev/null

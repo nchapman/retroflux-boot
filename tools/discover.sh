@@ -37,7 +37,7 @@ for comm in /proc/[0-9]*/comm; do
 	[ -r "$comm" ] || continue
 	IFS= read -r name <"$comm" || continue
 	case $name in
-	MainUI | dmenu.bin | trimui_inputd | hardwareservice | MtpDaemon | wpa_supplicant | udhcpc | keymon | bluetoothd | pulseaudio)
+	MainUI | dmenu.bin | trimui_inputd | hardwareservice | MtpDaemon | wpa_supplicant | udhcpc | keymon | audioserver | bluetoothd | pulseaudio)
 		printf 'running: %s\n' "$name"
 		;;
 	esac
@@ -64,7 +64,9 @@ if [ -r /usr/trimui/bin/runtrimui.sh ] && available grep &&
 	printf 'runtrimui.sh references System/starts\n'
 fi
 for file in /usr/trimui/bin/runtrimui.sh /usr/trimui/bin/trimui_inputd \
-	/mnt/SDCARD/System/starts/retroflux.sh /mnt/SDCARD/trimui/app/MainUI /mnt/mmc/dmenu.bin; do
+	/mnt/SDCARD/System/starts/retroflux.sh /mnt/SDCARD/trimui/app/MainUI /mnt/mmc/dmenu.bin \
+	/mnt/SDCARD/miyoo/app/MainUI /mnt/SDCARD/miyoo354/app/MainUI /mnt/SDCARD/.tmp_update/updater \
+	/customer/app/MainUI /customer/app/axp_test /customer/app/audioserver /customer/lib/libpadsp.so; do
 	presence "$file"
 done
 for ui in /usr/trimui/bin/MainUI /mnt/vendor/bin/dmenu.bin; do
@@ -86,6 +88,10 @@ for cmd in busybox sh cat cmp cp mv chmod mkdir mktemp rm mountpoint mount \
 done
 
 printf '\n[cpu]\n'
+# Report the LessUI Mini dispatch token, not the CPU serial or other fields.
+if [ -r /proc/cpuinfo ] && available grep && grep -q 'SStar' /proc/cpuinfo; then
+	printf 'cpuinfo: SStar\n'
+fi
 base=/sys/devices/system/cpu
 for cpu in "$base"/cpufreq/policy* "$base"/cpu0/cpufreq; do
 	[ "$cpu" = "$base/cpu0/cpufreq" ] && [ -d "$base/cpufreq/policy0" ] && continue

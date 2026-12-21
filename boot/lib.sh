@@ -61,8 +61,8 @@ handoff() {
 # No shui before the first install. During an update the old copy wraps tar
 # and propagates its exit status.
 with_progress() {
-	if [ -x "$SYSTEM/shui" ]; then
-		"$SYSTEM/shui" --fullscreen progress 'Updating Retroflux…' --subtext 'Do not power off' -- "$@"
+	if [ -n "$BOOT_UI" ] && [ -x "$SYSTEM/$BOOT_UI" ]; then
+		"$SYSTEM/$BOOT_UI" --fullscreen progress 'Updating Retroflux…' --subtext 'Do not power off' -- "$@"
 	else
 		"$@"
 	fi
@@ -76,8 +76,8 @@ update_fail() {
 	# Reject bad input once; keep valid updates for retry after storage errors.
 	if [ "${2:-}" = invalid ]; then rm -f "$ARCHIVE"; fi
 	log "update failed: $1"
-	if [ -x "$SYSTEM/shui" ]; then
-		"$SYSTEM/shui" --fullscreen message 'Update failed' --subtext "$1. Keeping the previous version." --confirm OK --timeout 30
+	if [ -n "$BOOT_UI" ] && [ -x "$SYSTEM/$BOOT_UI" ]; then
+		"$SYSTEM/$BOOT_UI" --fullscreen message 'Update failed' --subtext "$1. Keeping the previous version." --confirm OK --timeout 30
 	fi
 	return 1
 }
@@ -102,7 +102,8 @@ EOF
 }
 
 complete_payload() {
-	for file in "$ENTRY" retroflux-handheld shui boot.sh; do
+	for file in "$ENTRY" "$FRONTEND" "$BOOT_UI" boot.sh; do
+		[ -n "$file" ] || continue
 		[ -f "$STAGE/$file" ] && [ -x "$STAGE/$file" ] || return 1
 	done
 	[ -s "$STAGE/VERSION" ] || return 1

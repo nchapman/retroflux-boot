@@ -3,6 +3,9 @@
 PLATFORM=tg5040
 SYSTEM_DIR=.retroflux/tg5040
 ENTRY=launch.sh
+FRONTEND=retroflux-handheld
+BOOT_UI=shui
+TRIALS=yes
 UPDATE_ARCHIVE=Retroflux.tar.gz
 STORAGE=/mnt/SDCARD
 VENDOR_UI=/usr/trimui/bin/MainUI

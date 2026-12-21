@@ -11,7 +11,7 @@ targets = ["aarch64-unknown-linux-gnu"]
 
 # Everyday host commands. No SDK, Docker, display or card required.
 [tasks.build]
-description = "Build host shui and compose both boot scripts"
+description = "Build host shui and compose boot scripts"
 depends = ["compose"]
 run = "cargo build --locked --workspace"
 
@@ -57,7 +57,7 @@ run = '''
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tools/compose.sh "$work" >/dev/null
-shellcheck "$work"/boot-*.sh platforms/anbernic/Retroflux.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
+shellcheck "$work"/boot-*.sh platforms/anbernic/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
 '''
 
 [tasks.check]
@@ -122,17 +122,17 @@ run = "tools/test-docker.sh"
 [tasks.package]
 description = "Package an existing ARM build as a release ZIP"
 usage = '''
-arg "<family>" help="Device family: tg5040 or rg35xxplus"
-arg "[payload]" help="Directory containing retroflux-handheld and optional lib/" default="../retroflux/target/brick"
+arg "<family>" help="Device family: tg5040, rg35xxplus or miyoo (scratch only)"
+arg "[payload]" help="Build directory (default: ../retroflux/target/brick or target/miyoo)"
 flag "--version <version>" help="Release version" env="VERSION" default="dev"
 '''
-run = 'VERSION="${usage_version?}" tools/package.sh "${usage_family?}" "${usage_payload?}"'
+run = 'VERSION="${usage_version?}" tools/package.sh "${usage_family?}" "${usage_payload-}"'
 
 [tasks.deploy]
 description = "Copy an uncompressed development build to an explicit card directory"
 usage = '''
-arg "<family>" help="Device family: tg5040 or rg35xxplus"
-arg "[payload]" help="Directory containing retroflux-handheld and optional lib/" default="../retroflux/target/brick"
+arg "<family>" help="Device family: tg5040, rg35xxplus or miyoo (scratch only)"
+arg "[payload]" help="Build directory (default: ../retroflux/target/brick or target/miyoo)"
 flag "--path <path>" help="Existing destination directory (writes files)" required=#true
 '''
-run = 'tools/deploy.sh "${usage_family?}" --path "${usage_path?}" "${usage_payload?}"'
+run = 'tools/deploy.sh "${usage_family?}" --path "${usage_path?}" "${usage_payload-}"'

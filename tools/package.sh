@@ -26,12 +26,14 @@ fi
 # Read only the packaging facts; never call a platform hook.
 # shellcheck disable=SC1090
 . "$facts"
-export PLATFORM SYSTEM_DIR ENTRY UPDATE_ARCHIVE HANDOFF_FILE
+export PLATFORM SYSTEM_DIR ENTRY UPDATE_ARCHIVE HANDOFF_FILE FRONTEND BOOT_UI
+target=brick
+if [ "$family" = miyoo ]; then target=miyoo; fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sh "$root/tools/compose.sh" "$work" >/dev/null
-python3 - "$root" "$work" "${2-$root/../retroflux/target/brick}" "$stage" <<'PY'
+python3 - "$root" "$work" "${2:-$root/../retroflux/target/$target}" "$stage" <<'PY'
 import os
 from pathlib import Path
 import re
@@ -86,9 +88,12 @@ boot = work / f'boot-{family}.sh'
 copy_file(boot, card / handoff, 0o755)
 copy_file(boot, system / 'boot.sh', 0o755)
 copy_file(boot, system / entry_name, 0o755)
-copy_file(root / 'payload/launch.sh', system / os.environ['ENTRY'], 0o755)
-copy_file(Path(os.getenv('SHUI', root / 'dist/shui')), system / 'shui', 0o755)
-copy_file(payload / 'retroflux-handheld', system / 'retroflux-handheld', 0o755)
+launcher = root / ('platforms/miyoo/launch.sh' if family == 'miyoo' else 'payload/launch.sh')
+copy_file(launcher, system / os.environ['ENTRY'], 0o755)
+if ui := os.environ['BOOT_UI']:
+    copy_file(Path(os.getenv('SHUI', root / 'dist/shui')), system / ui, 0o755)
+frontend = os.environ['FRONTEND']
+copy_file(payload / frontend, system / frontend, 0o755)
 if checked(payload / 'lib').exists():
     copy_lib(payload / 'lib', system / 'lib')
 (system / 'PLATFORM').write_text(family + '\n')
@@ -100,7 +105,12 @@ with tarfile.open(work / archive, 'w:gz') as tar:
     for item in sorted(system.iterdir()):
         tar.add(item, arcname=item.name)
 
-if family == 'rg35xxplus':
+if family == 'miyoo':
+    instructions = (
+        f'Simulation only. Do not install on a device. {handoff} conflicts with Onion and LessUI.\n'
+        f'{archive} is for a first install on an empty fixture only. No shui or update trials.'
+    )
+elif family == 'rg35xxplus':
     instructions = f'Copy {handoff} to the TF1 root and {archive} to the TF2 root.'
 else:
     instructions = (
@@ -109,8 +119,9 @@ else:
         f'For later updates copy only {archive}. Remove {handoff} to disable Retroflux Boot.'
     )
 readme = f'Retroflux Boot {version} ({family})\n{instructions}\n'
-readme += f'Upgrading from a build with the old frontend name? Copy both {handoff} and {archive} from this ZIP.\n'
-readme += 'Boot the device. The first install is silent.\n'
+if family != 'miyoo':
+    readme += f'Upgrading from a build with the old frontend name? Copy both {handoff} and {archive} from this ZIP.\n'
+    readme += 'Boot the device. The first install is silent.\n'
 readme += '\n' + (root / 'LICENSE').read_text()
 readme += '\nInter Tight\n' + (root.parent / 'retroflux/crates/retroflux-ui/fonts/OFL.txt').read_text()
 

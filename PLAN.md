@@ -8,9 +8,10 @@ binary and depends on `retroflux-ui`; the frontend doesn't manage updates.
 
 **Prove the session under stock Apps before replacing a menu.** The hardware
 references are the [TrimUI Brick](docs/brick.md) and [Anbernic RG40XX V](docs/rg40xxv.md).
-The two boot packages are for the Brick (`tg5040`) and **RG35XX Plus**
-(`rg35xxplus`), not the V. Only a Brick logging probe has run at boot;
-neither package is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
+Boot packages target the Brick (`tg5040`) and **RG35XX Plus**
+(`rg35xxplus`), not the V. [Miyoo Mini and Mini Plus](docs/miyoo.md)
+share a simulation-only `miyoo` scaffold. Only a Brick logging probe has
+run at boot; no package is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
 
 ## 1. Shape
 
@@ -34,6 +35,7 @@ controls, sound, power handling or save integrity.
 | [Brick Apps](docs/brick.md#what-a-stock-apps-launch-inherits) | Vendor input, `keymon`, settings and overlay survive the menu handoff. Power reached `mem` in the existing `--local` trial. | Isolated `--device` launch and return. No second input or Power service. |
 | [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
 | [Brick boot](docs/brick.md#what-ran-at-the-card-hook) | Hardware nodes, but the synchronous hook blocks later initialization. | Currently only waits for the virtual controller or starts `trimui_inputd`. **Not a complete session.** Resolve §10 before shipping. |
+| [Miyoo boot](docs/miyoo.md) | Stock handoff and session prerequisites unverified. The Onion App uses a different display path. | Simulate the recurring updater on an empty fixture. No firmware installer, shui or update trials. |
 | Anbernic boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
 
 Rules:
@@ -46,7 +48,7 @@ Rules:
   before shui exists on the card; the vendor boot logo stays up. Every other
   screen is drawn by shui with the same toolkit, fonts and look as the app.
 - **No boot-partition or boot-image writes.** No bootlogo replacement.
-- **Group new launchers by vendor** (`platforms/anbernic/`, `platforms/trimui/`),
+- **Group new launchers by vendor** (`platforms/anbernic/`, `platforms/miyoo/`, `platforms/trimui/`),
   with explicit model checks and exceptions in the scripts. Keep the existing
   boot directory names, package IDs and on-card paths stable.
 - **Retroflux knows only its environment and first presentation** (§9).
@@ -179,20 +181,28 @@ Use `/mnt/mmc` directly if it has a system, backup or archive. Otherwise use
 unmount an existing card or redirect a vendor path with a symlink. Refresh
 TF1's `dmenu.bin` via a temporary file.
 
+**miyoo** — model the recurring `.tmp_update/updater` on `/mnt/SDCARD`,
+not the LessUI `MainUI` installer. Require SStar and a known panel; check
+for Mini Plus separately. [The ARMv7 adapter](platforms/miyoo/launch.sh)
+supplies the LessUI path and model variables to `retroflux-miyoo --lessui`.
+Use `.retroflux/miyoo` for the system but keep frontend preferences under
+`.userdata/miyoomini`. No ARM64 shui, handoff refresh or trial updates.
+See [the scaffold notes](docs/miyoo.md) for assumptions and blockers.
+
 ## 5. On-card layout, archive, zips
 
 ```
-<STORAGE>/                      /mnt/SDCARD (tg5040) · /mnt/mmc or /mnt/sdcard (rg35xxplus)
+<STORAGE>/                      /mnt/SDCARD (tg5040, miyoo) · /mnt/mmc or /mnt/sdcard (rg35xxplus)
 ├── Roms/ Bios/ Saves/          user content — never touched by updates
 ├── .userdata/<family>/         settings, logs, auto.sh — never touched
 ├── Retroflux.tar.gz            update archive (consumed on next boot)
 └── .retroflux/<family>/        the swap unit; archive root = these contents
     ├── boot.sh                 = dist/boot-<family>.sh
-    ├── shui                    from this repo's build
+    ├── shui                    from this repo's build (except miyoo)
     ├── PLATFORM  VERSION       package identity and wrong-archive guard
-    ├── retroflux.sh or dmenu.bin   named handoff copy, identical to boot.sh
-    ├── launch.sh               = payload/launch.sh (this repo)
-    └── retroflux-handheld  lib/ … payload, from the retroflux build
+    ├── retroflux.sh, dmenu.bin or updater   handoff copy, identical to boot.sh
+    ├── launch.sh               payload/launch.sh or the Miyoo adapter
+    └── retroflux-handheld or retroflux-miyoo, optional lib/
 ```
 
 `payload/launch.sh`: `cd "$RETROFLUX_SYSTEM"; exec ./retroflux-handheld --device`.
@@ -206,6 +216,7 @@ in the sibling workspace) plus `dist/shui` and writes:
 | --- | --- |
 | tg5040 | `System/starts/retroflux.sh`, `Retroflux.tar.gz`, `README.txt` |
 | rg35xxplus | `dmenu.bin`, `Retroflux.tar.gz`, `README.txt` |
+| miyoo (scratch only; `../retroflux/target/miyoo`) | `.tmp_update/updater`, `Retroflux.tar.gz`, `README.txt` |
 
 Proposed Brick install: preserve `System/starts/retroflux.sh`'s relative path
 and place the archive at the card root. Subsequent updates use only the archive.
@@ -252,7 +263,7 @@ generated boot scripts, cross-build cache and archives are not tracked.
   container, actual Brick ZIP, AArch64 shui and frontend under QEMU with SDK
   libraries. No privileged container, host bind mounts, binfmt or boot scripts.
   See [README.md](README.md) for setup and limits.
-- `tests/test-package.sh`: inspect both zip layouts and the nested archives,
+- `tests/test-package.sh`: inspect all zip layouts and the nested archives,
   compare with the composed scripts and uncompressed deployment, and verify
   that symlinked sources and destinations are rejected.
 
@@ -332,6 +343,6 @@ changes, power tests or installs are implied by this plan.
 | shui lives | here, `shui/` crate, path dep on `../retroflux/crates/retroflux-ui` | git dep at a pinned rev (how the emulator ports pin the SDK) for releases |
 | Window/GLES setup | ~100 lines in shui | promote the app's `display.rs` to a retroflux crate and share |
 | First install | silent; shui arrives in the archive | extract shui first so it can show progress |
-| Family ids | `tg5040`, `rg35xxplus` (handoff/toolchain/storage keys); model checks are separate | `brick/` — cosmetic rename |
+| Family ids | `tg5040`, `rg35xxplus`, `miyoo` (handoff/toolchain/storage keys); model checks are separate | `brick/` — cosmetic rename |
 | No payload | fall through to stock (recovery) | power off |
 | Project names | Retroflux Boot for launch and recovery; Retroflux Handheld for the SDL frontend | Device names identify build targets, not apps |

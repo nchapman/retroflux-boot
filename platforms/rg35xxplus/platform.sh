@@ -3,6 +3,9 @@
 PLATFORM=rg35xxplus
 SYSTEM_DIR=.retroflux/rg35xxplus
 ENTRY=launch.sh
+FRONTEND=retroflux-handheld
+BOOT_UI=shui
+TRIALS=yes
 UPDATE_ARCHIVE=Retroflux.tar.gz
 TF1=/mnt/mmc
 STORAGE=/mnt/sdcard

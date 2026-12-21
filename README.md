@@ -4,6 +4,8 @@ Retroflux Boot (`retroflux-boot`) launches **Retroflux Handheld** on stock Linux
 
 **Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
+The [Miyoo Mini and Mini Plus scaffold](docs/miyoo.md) uses the `miyoo` family and the separate ARMv7 `retroflux-miyoo` build. It simulates LessUI's recurring handoff, not its firmware installer. **Do not extract it onto a card:** `.tmp_update/updater` conflicts with Onion and LessUI. Run `mise run boot:busybox -- miyoo` to try the packaged script in isolation.
+
 The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
 
 The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Game Boy library and returns to the vendor menu without changing startup.
@@ -27,7 +29,7 @@ mise run check
 
 | Command | What it does |
 | --- | --- |
-| `mise run build` | Build host `shui` and compose both `dist/boot-*.sh` scripts |
+| `mise run build` | Build host `shui` and compose the `dist/boot-*.sh` scripts |
 | `mise run fmt` | Format Rust, shell and `mise.toml` in place; use `fmt:check` for a dry run |
 | `mise run lint` | Validate tasks, GitHub Actions workflows, shell scripts and Rust |
 | `mise run test` | Run all headless Rust, boot, discovery, package and deploy tests |
@@ -72,9 +74,11 @@ mise run shui:smoke
 mise run package tg5040 --version dev
 ```
 
-The smoke test builds `dist/shui` and checks it under QEMU. Packaging takes just `retroflux-handheld` and optional `lib/` from the payload directory (default `../retroflux/target/brick`). `--version` overrides `VERSION`, which defaults to `dev`. See `mise run package --help` and `mise run deploy --help` for options. `dist/retroflux-boot-dev-tg5040.zip` contains the stock firmware handoff, `Retroflux.tar.gz` and instructions. To inspect an uncompressed development tree, use `mise run deploy -- tg5040 --path "$empty_directory"` with an existing empty scratch directory. This writes files there; it does not mount or format a card.
+The smoke test builds `dist/shui` and checks it under QEMU. For the Brick and RG35XX Plus, packaging takes just `retroflux-handheld` and optional `lib/` from the payload directory (default `../retroflux/target/brick`). `--version` overrides `VERSION`, which defaults to `dev`. See `mise run package --help` and `mise run deploy --help` for options. `dist/retroflux-boot-dev-tg5040.zip` contains the stock firmware handoff, `Retroflux.tar.gz` and instructions. To inspect an uncompressed development tree, use `mise run deploy -- tg5040 --path "$empty_directory"` with an existing empty scratch directory. This writes files there; it does not mount or format a card.
 
 **Earlier development builds:** old boot hooks reject archives containing only the renamed frontend. For the first upgrade, use the matching hook and archive from the same ZIP, not an archive alone. Later updates still use `Retroflux.tar.gz`. Device IDs, library and save paths haven't changed.
+
+The following update behavior applies to the Brick and RG35XX Plus. Miyoo defers updates after first install because the ARMv7 frontend cannot signal readiness yet.
 
 Only use trusted builds and cards: the archive contains executable code, and the family marker prevents mix-ups, not tampering. First install is silent because shui arrives inside the archive. Updates stage a replacement beside `.retroflux/<family>` and leave `Roms`, `Bios`, `Saves` and `.userdata` outside the swap. A previous system is retained until the updated frontend reports its first presentation and exits. Without that signal the previous system is restored for next boot. Boot logs are in `.userdata/<family>/logs/`.
 
