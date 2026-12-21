@@ -254,6 +254,21 @@ over 5.73 seconds with no stalls, audio underruns, drops or xruns. Audio opened
 **after** wake. This verifies library resume and subsequent game launch, not
 suspend during gameplay, recovery of an open audio stream or short-press entry.
 
+### Manual suspend during gameplay
+
+In a new Apps session on the same boot, we requested `mem` once while Tobu
+Tobu Girl was playing. The kernel reported 55.951 seconds suspended, display
+resume and suspend exit. Successes rose from 1 to 2 with no failures. The
+boot ID and all three process IDs were unchanged across this cycle. The owner
+reported that the game came right back.
+
+The speaker PCM was `RUNNING` before suspend and immediately after resume
+with the same owner thread but a new trigger time. The session log reported
+2172 frames in 38.60 seconds, one stall, one audio underrun and one xrun, with
+no drops or timeouts. Those totals don't locate the events at wake or establish
+whether there was an audible glitch. Neither manual test exercised short-press
+entry or a save in progress.
+
 ### Proposed Apps handling, not enabled
 
 Keep the helper and trial deadline. A session-scoped listener could observe
