@@ -206,8 +206,8 @@ the same throughout.
 The kernel logged `PM: Suspending system (mem)`, `Suspended for 12.351 seconds`
 and `PM: suspend exit` for the menu test. Neither app produced a new suspend
 entry, even though each app and its volume helper had the power key open.
-This confirms one real suspend/resume while charging, not app resume, wake
-reliability or battery savings.
+The menu test was on charger power. We haven't measured idle drain or wake
+reliability.
 
 This kernel advertises
 `freeze mem` in `/sys/power/state`, with no `mem_sleep` selector or
@@ -241,6 +241,19 @@ Static inspection of this ARM Thumb build shows:
   after rounding down to 10 mV also request `poweroff` (reason 2,
   `0x110f8`–`0x111bc`). This is not a live low-battery test.
 
+### Manual suspend from the Retroflux library
+
+On a separate boot, we requested `mem` directly through `/sys/power/state`
+once with the library open and no game running. The kernel logged 17.459 seconds
+suspended, display resume and suspend exit. Successes rose from 0 to 1 with
+no failures. The boot ID and the Retroflux, volume helper and MCU helper PIDs
+were unchanged.
+
+The owner launched the Game Boy sample after wake. Retroflux logged 59.7 fps
+over 5.73 seconds with no stalls, audio underruns, drops or xruns. Audio opened
+**after** wake. This verifies library resume and subsequent game launch, not
+suspend during gameplay, recovery of an open audio stream or short-press entry.
+
 ### Proposed Apps handling, not enabled
 
 Keep the helper and trial deadline. A session-scoped listener could observe
@@ -251,10 +264,10 @@ it has processed release before suspending, discard wake events and require a
 fresh press. Leave long holds and low battery to the vendor. Don't enable this
 until we've checked for competing handlers and a safe resume path.
 
-For an attended resume test, use a backed-up card with no game running. Check
-that the same Retroflux process survives a confirmed `mem` cycle, wake doesn't
-immediately retrigger sleep, and video, input, volume and MENU exit still work.
-Check audio separately. Don't test during a save. Verify low-battery handling
+First test any listener at the library with a backed-up card. Check that one
+tap causes exactly one `mem` cycle, wake doesn't immediately retrigger sleep,
+and video, input, volume and MENU exit still work. Test active audio separately.
+Don't test during a save. Verify low-battery handling
 and safe shutdown before a TF1 override. Test recovery and TF2 separately on
 backed-up cards. Compare the launcher and helpers with a verified vendor image
 before generalizing to other builds.
