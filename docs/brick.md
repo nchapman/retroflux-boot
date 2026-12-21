@@ -96,7 +96,8 @@ mount or settings change.
 
 ### Retroflux under stock Apps
 
-The owner launched Retroflux from MainUI and reported Power worked as expected.
+The owner launched Retroflux from MainUI, pressed Power during active Game Boy
+play and reported that suspend and wake worked as expected.
 `/mnt/SDCARD/Apps/Retroflux/launch.sh` runs `retroflux-brick --local` against
 its own `test` directory. It doesn't start a power helper. This was **not** a
 boot-hook or `--device` trial.
@@ -110,8 +111,8 @@ boot-hook or `--device` trial.
   their PIDs. By the follow-up snapshot MainUI was back with a new PID and
   Retroflux had exited. We couldn't compare the game's PID or PCM across wake.
 - The Game Boy session log recorded one stall and three audio xruns, with no
-  underruns, drops or timeouts. It didn't timestamp those events or establish
-  whether audio was playing at suspend or glitched on wake.
+  underruns, drops or timeouts. The log doesn't timestamp the xruns, so we
+  can't attribute them to wake. Audible recovery remains unconfirmed.
 
 ### Stock `keymon`: screen off first, kernel suspend later
 
