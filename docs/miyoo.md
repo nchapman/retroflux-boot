@@ -92,13 +92,9 @@ before deciding whether anything needs replacing.
   `/mnt/SDCARD/App`, `config.json`, `launch`, `noaudiofix` and conditional
   preload commands. Check the actual App environment; the preload on the
   MainUI invocation alone does not establish what a child launch receives.
-- Stock `/customer/app/keymon` (MD5 `5d6279c69cec936b4379fa98af805db4`)
-  contains references to brightness, volume, battery, LCD timeout, long
-  press, `axp_test poweroff` and `/customer/kill_apps.sh`. That script follows
-  descendants of a command runner and sends SIGKILL to the last PID it
-  finds. **The trigger and target are unconfirmed.** A forced exit could
-  bypass saves and display restoration. Do not test holds during gameplay
-  or start a second key monitor alongside Onion's.
+- The [stock Power handler](#power-button-and-sleep) can request a forced
+  exit. Do not test holds during gameplay or start a second key monitor
+  alongside Onion's.
 
 ### What the frontend needs
 
@@ -139,6 +135,62 @@ neither a stock Apps result nor a test of the latest binary.
 3. Resolve forced exit, battery warnings and power ownership separately.
    Only add a workaround for a demonstrated stock gap. If an early hook
    loses essential policy, stay Apps-only.
+
+## Power button and sleep
+
+**A dark screen does not establish a paused game.** On this running Plus,
+`/sys/power/state` read successfully but returned zero bytes. `mem_sleep`
+and `wakeup_count` were absent. No kernel suspend state was advertised;
+don't assume the Brick or Anbernic `mem` path works here. No power events
+were generated during inspection.
+
+**Stock:** static analysis of `/customer/app/keymon` (MD5
+`5d6279c69cec936b4379fa98af805db4`), not the process running under Onion.
+The Power handler (`0x119b8`, duration helper `0x13fa8`) measures monotonic
+milliseconds. These are code thresholds, not observed button timings:
+
+- Release below 800 ms, unless `/tmp/stay_awake` exists: check PWM duty
+  (`0x11bf8`, `0x13664`). The off path (`0x11ddc`) sets duty to zero, mutes
+  audio and disables button reporting. The other path restores brightness,
+  buttons and volume from shared settings. No process pause or kernel
+  suspend request was found here. Both PWM and button control nodes exist.
+- Non-release events at 3,000–9,999 ms call `/customer/kill_apps.sh`
+  (`0x11d1c`). It walks descendants of a `cmd_to_run` process and attempts
+  SIGKILL on the last PID. At 10,000 ms or more the handler requests `sync`
+  and `axp_test poweroff`. Actual repeat delivery and targets are untested.
+  Neither path guarantees a save or display cleanup.
+- A separate idle worker (`0x13a08–0x13bdc`) checks charging, the shared
+  hibernate setting and `/tmp/stay_awake`. With an active timeout it can
+  request poweroff once idle time exceeds the timeout plus 60 seconds.
+  This isn't a fixed countdown from every manual tap.
+
+**Onion:** the active card `keymon` is different. At inspection,
+`system.json` had `hibernate: 0`, `audiofix: 1`; `.disableStandby` and
+`/tmp/stay_awake` were absent. In the matching source, a normal short tap
+uses `turnOffScreen()` → `suspend_exec(-1)`: no standby timeout with these
+settings. It normally stops selected processes with SIGSTOP, mutes, blanks,
+changes CPU policy and waits for Power release to restore and SIGCONT.
+`deepsleep()` is a shutdown path, not suspend-to-RAM. Apps do not get the
+RetroArch-specific save handling. Don't assume a running game was saved.
+
+For an attended test, start at the library, then use disposable gameplay.
+Compare process state and game progress across a short tap, confirm audible
+resume and input, and check save reload after normal quit. If stock only
+blanks, investigate a frontend pause signal before adding any power helper.
+
+## Command checks on the Plus
+
+- The installed App's `config.json` names an existing icon and launcher,
+  `autoflip: 0`, `noaudiofix: 0`. BusyBox `sh -n` accepted `launch.sh`;
+  its directory, executable and isolated `card/` exist. The `354` guard
+  matches the observed menu environment. No App was started over SSH.
+- Under `/customer/main`'s PATH, `sh`, `date`, `mkdir`, `mktemp`, `cp`,
+  `grep`, `cmp`, `mv`, `rm`, `tar`, `gzip`, `cat`, `sync`, `poweroff` and
+  `sleep` resolve. Checked the model, panel and mount predicates, `cmp -s`,
+  gzip tar listing and extraction to stdout. Checked option help for
+  `mktemp -d`, `mkdir -p`, `rm -rf` and `mv -f`; no card extraction,
+  replacement, sync or shutdown. The scaffold's `/bin/sleep 3600` only
+  delays a shell; it does not put the device to sleep.
 
 ## Why LessUI can use `updater`
 
