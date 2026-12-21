@@ -11,7 +11,9 @@ consumes its binary and depends on `retroflux-ui`; retroflux never learns what
 an update or boot message is.
 
 First two families: **TrimUI Brick** (`tg5040`) and **Anbernic RG35XX Plus**
-(`rg35xxplus`). Host scaffold and ARM smoke tests implemented. [Brick firmware 1.1.1](docs/brick.md) inspected read-only; actual boots remain unverified.
+(`rg35xxplus`). Host scaffold and ARM smoke tests implemented. A logging-only
+[Brick firmware 1.1.1 hook](docs/brick.md#what-ran-at-the-card-hook) ran and
+returned to stock. Neither packaged boot path has been verified on hardware.
 
 ## 1. Shape
 
@@ -278,13 +280,16 @@ behavior only after measuring the stock firmware.
 - Both: run `tools/discover.sh` manually on stock firmware first. Verify model
   tokens, command availability (`mktemp`, `cmp`, `strings`, `tar`, `poweroff`),
   mount execution flags, stock daemons and input/display/audio interfaces.
-- Brick: see [the stock firmware audit](docs/brick.md) for evidence and
-  remaining cold boot, controller, graphics, audio, power and recovery checks.
+- Brick: [investigate stock Power handling](docs/brick.md#power-and-suspend-investigation)
+  before adding a listener. The kernel advertises `mem`, but neither suspend
+  nor wake is verified. The early card hook precedes both MainUI and `keymon`.
 - Anbernic: the [RG40XX V audit](docs/rg40xxv.md) found a TF1 override in
   `dmenu_ln` on build `20260521`. Game Boy playback, sound and volume buttons
-  worked under Apps. Resolve [Power during an Apps session](docs/rg40xxv.md#open-power-during-an-apps-session)
-  before replacing the menu. Independently check the Plus launcher, `tar` with
-  gzip and TF2 mounts.
+  worked under Apps. [Real suspend](docs/rg40xxv.md#open-power-during-an-apps-session)
+  worked from the stock menu and by direct request in the Retroflux library
+  and during gameplay. Short taps did nothing in Clock or Retroflux. Resolve
+  Apps power handling before replacing the menu. Independently check the
+  Plus launcher, `tar` with gzip and TF2 mounts.
 - Both: `tar.gz` size is fine once cores are included (7z would bring back a
   bundled binary — last resort).
 

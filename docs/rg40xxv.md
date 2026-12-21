@@ -193,6 +193,14 @@ Two findings belong to the shared frontend, not the shell:
 ## Open: Power during an Apps session
 
 **A short Power press suspended the stock menu, but not Clock or Retroflux.**
+Direct kernel suspend worked in both the [library](#manual-suspend-from-the-retroflux-library)
+and [gameplay](#manual-suspend-during-gameplay) without frontend changes.
+The missing behavior in Apps is the short-press trigger. No listener is
+installed. The [Brick investigation](brick.md#power-and-suspend-investigation)
+needs to establish both capabilities independently.
+
+### Short-press tests
+
 We compared `/sys/kernel/debug/suspend_stats` and kernel logs before and after
 one attended test in each context. `/proc/sys/kernel/random/boot_id` stayed
 the same throughout.
@@ -272,8 +280,8 @@ entry or a save in progress.
 ### Proposed Apps handling, not enabled
 
 Keep the helper and trial deadline. A session-scoped listener could observe
-`axp2202-pek` **without grabbing it**. Act only
-on a matching short press and release, never on key-down: the helper's wall
+`axp2202-pek` **without grabbing it**. Act only on a matching short press
+and release, never on key-down: the helper's wall
 clock can advance across suspend while it still thinks Power is held. Verify
 it has processed release before suspending, discard wake events and require a
 fresh press. Leave long holds and low battery to the vendor. Don't enable this
