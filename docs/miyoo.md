@@ -75,6 +75,71 @@ open files, mapped libraries, selected environment variables and `cmp`.
   tears down its session and distinguishes Plus poweroff from Mini reboot.
   Neither path was exercised.
 
+## Next target: stock Apps on the Mini Plus
+
+**Prefer a late launch that inherits native services over starting them
+ourselves.** The runtime scaffold is not the proposed first hardware test.
+On a separate stock card, establish what an ordinary Apps launch inherits
+before deciding whether anything needs replacing.
+
+### Native handoff evidence
+
+- After MainUI exits, `/customer/main:191–258` rechecks audio policy, handles
+  server stop/restart and volume, then runs `/root/gameloader` if
+  `/tmp/.cmdenc` exists, otherwise `/tmp/cmd_to_run.sh` if present. It removes
+  the command script, performs cleanup and loops. **Let the vendor create
+  and consume these files.** The internal MainUI contains strings for
+  `/mnt/SDCARD/App`, `config.json`, `launch`, `noaudiofix` and conditional
+  preload commands. Check the actual App environment; the preload on the
+  MainUI invocation alone does not establish what a child launch receives.
+- Stock `/customer/app/keymon` (MD5 `5d6279c69cec936b4379fa98af805db4`)
+  contains references to brightness, volume, battery, LCD timeout, long
+  press, `axp_test poweroff` and `/customer/kill_apps.sh`. That script follows
+  descendants of a command runner and sends SIGKILL to the last PID it
+  finds. **The trigger and target are unconfirmed.** A forced exit could
+  bypass saves and display restoration. Do not test holds during gameplay
+  or start a second key monitor alongside Onion's.
+
+### What the frontend needs
+
+At sibling revision `36b366c`, see `apps/retroflux-handheld/src/miyoo/`:
+
+- **640×480 MI_GFX presentation** (`sdl.rs`, `gfx.c`, `gfx.rs`): native SDL
+  1.2 opens a 32-bit display and provides input. The renderer draws RGB565
+  into DMA memory. SigmaStar rotates 180° and expands into a hidden 32-bit
+  page; a worker pans completed pages. Both vendor libraries are present
+  under `/config/lib`. The live menu's 2,560-byte stride matches, but its
+  640×960 virtual mode does not prove a third page is available. The host
+  checks capacity, requests 640×1440 and normally restores the original mode.
+- **SDL audio** (`audio.rs`): requests 48 kHz native signed 16-bit stereo
+  with 512-frame callbacks and uses the obtained rate. The 64 ms queue
+  target is a frontend setting, not a new audio service. Let stock own
+  server selection, preload and hardware volume. Verify audible output;
+  initialization failure can leave the game running muted.
+- **Launch and storage** (`main.rs`): the current CLI couples this combination
+  to `--onion DIR`, `DEVICE_ID=354` and `RETROFLUX_MIYOO_VIDEO=gfx`. The
+  scaffold's `--lessui` instead selects 16-bit SDL flips and a 32 ms queue;
+  setting the video variable there does nothing. Give the native session
+  its own explicit frontend contract rather than impersonating another
+  launcher. Keep test games, preferences and saves isolated.
+
+The existing App log recorded MI_GFX and 48 kHz playback with zero reported
+underruns. Its executable differs from the current sibling build. This is
+neither a stock Apps result nor a test of the latest binary.
+
+### Attended validation order
+
+1. On a separately approved stock fixture with no `.tmp_update`, record
+   the menu and App parent chain, working directory, helper lifetimes,
+   selected library paths, preload and framebuffer geometry. Plan for
+   local capture: the SSH session on this card comes from Onion.
+2. Confirm the App returns to a working menu without replacing MainUI or
+   managing services. Then exercise the native frontend, normal quit, save
+   reload, frame restoration, controls, audio and volume.
+3. Resolve forced exit, battery warnings and power ownership separately.
+   Only add a workaround for a demonstrated stock gap. If an early hook
+   loses essential policy, stay Apps-only.
+
 ## Why LessUI can use `updater`
 
 [LessUI `0a55d5c1`](https://github.com/lessui-hq/LessUI/tree/0a55d5c1f1235572426329d68437fb7da944d24b)

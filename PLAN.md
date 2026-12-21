@@ -35,6 +35,7 @@ controls, sound, power handling or save integrity.
 | [Brick Apps](docs/brick.md#what-a-stock-apps-launch-inherits) | Vendor input, `keymon`, settings and overlay survive the menu handoff. Power reached `mem` in the existing `--local` trial. | Isolated `--device` launch and return. No second input or Power service. |
 | [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
 | [Brick boot](docs/brick.md#what-ran-at-the-card-hook) | Hardware nodes, but the synchronous hook blocks later initialization. | Currently only waits for the virtual controller or starts `trimui_inputd`. **Not a complete session.** Resolve §10 before shipping. |
+| [Mini Plus stock Apps](docs/miyoo.md#next-target-stock-apps-on-the-mini-plus) | Firmware has a post-menu command path with stock keymon and audio setup. Not tested under the native menu. | First choice: observe an ordinary Apps launch, then reuse native SDL and MI_GFX. No replacement helpers or startup hook. |
 | [Miyoo boot](docs/miyoo.md) | Observed Mini Plus firmware calling Onion’s `runtime.sh`, before stock UI setup. The Mini and standalone sessions remain unverified. | Simulate the runtime on an empty fixture. No installer, stock fallback, shui or update trials. |
 | Anbernic boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
 
@@ -295,7 +296,10 @@ changes, power tests or installs are implied by this plan.
    exit before any deadline, helper lifetimes, save reload and no leftover
    processes. On Brick compare the existing `--local` run with a separate
    fullscreen `--device` trial. On the V keep the [trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package)
-   unchanged: status 124 verified timeout, not Quit.
+   unchanged: status 124 verified timeout, not Quit. On the Mini Plus,
+   establish the [stock Apps contract](docs/miyoo.md#next-target-stock-apps-on-the-mini-plus)
+   before considering an early runtime. Treat rendering, audio buffering and
+   storage as separate choices, not properties of a custom firmware.
 2. **Separate power policy from gameplay.** On Brick distinguish [LCD off
    from real suspend](docs/brick.md#next-apps-checks-not-yet-run). If gameplay
    advances in the dark, investigate a pause/resume signal to the shared host,
