@@ -127,10 +127,65 @@ live settings service. Compare the three readings from the menu session:
 | Brightness | 0 at `0x18` (UI level 1) | 5 | LCD backlight 5, matching index 0, not index 5 (140) |
 | Volume | 0 at `0x24` | 0 | Lineout 31; not a measure of menu sound level |
 
-Don't report the shared index as current brightness under the menu. The
-important measurement is **at Apps handoff**, before the first button press:
-check whether the menu refreshed the indices the helper will use. Compare
-again after one step and after return. No need to edit either settings file.
+Don't report the shared index as current brightness under the menu. It can
+lag the running menu, and the file can lag an app. Neither alone tells us
+what's on screen.
+
+### Offline round-trip experiments (V, `20260521`)
+
+**Use the stock helper for changes and let the menu save them.** Don't copy
+levels back from a Retroflux preference file on exit. In particular, restoring
+an app's *starting* levels would discard the user's *new* choices.
+
+Replayed selected Thumb routines from the binaries above in Unicorn 2.1.4,
+using copies of the two settings files. File operations and the shared
+attributes ran in memory; display, mixer and serial calls were recorded, not
+sent to hardware. The replay selected the normal Apps path, not a full boot,
+SDL session, real input timing or power cycle.
+
+| Point in the replay | Menu indices (brightness, volume) | Shared indices | Saved indices |
+| --- | --- | --- | --- |
+| Start without `/tmp/boot.ini` | 0, 0 | 0, 0 | 0, 0 |
+| Raise both once in the menu | 1, 1 | 0, 0 | 0, 0 |
+| Menu exits to app | — | 1, 1 | 1, 1 |
+| Raise both once through `volumeCtrl.dge` | — | 2, 2 | 1, 1 |
+| Menu loads with `/tmp/boot.ini` | 2, 2 | 2, 2 | 1, 1 |
+| Next menu exit to app | — | 2, 2 | 2, 2 |
+
+- **Return is not a save.** The loader (`0x12428`, `0x12598`) kept the saved
+  indices for comparison, then imported each valid shared index independently.
+  Missing or above-maximum values left the corresponding saved level alone.
+  A file-only change lost to valid shared values. Starting without the marker
+  before another save lost the app changes instead. Never manage that marker.
+- **Round trip:** for all 88 starting pairs, stepped both up or both down
+  (176 cases, including endpoints). Used the menu's button block (`0x132bc`),
+  helper default key map and dispatch (`0x11750`, `0x11218`), and menu exit
+  (`0x29874` → main loop → `0x2992c`). After the next save (`0x29834`), all
+  pairs reloaded with the marker absent. No unrelated menu payload bytes
+  changed. The panel and mixer requests matched the tables above.
+- **Two writers:** after the helper reached `(2,2)`, replacing shared values
+  with `(5,8)` and stepping both up yielded `(3,3)`, not `(6,9)`. With HDMI
+  reported active, a brightness step advanced the cache but not the shared
+  index; the next LCD step skipped a level. Don't promise continuous readback.
+- **Input timing:** pressing MENU and + in separate samples, releasing + then
+  MENU, changed brightness. Sampling both presses together and releasing +
+  first changed volume instead. Test the chord separately from a MENU tap.
+
+**RGB follows a different path.** Starting from the captured mode 7, the
+menu's lighting key handler (`0x2a9ec`) previewed brightness 50 → 51 and speed
+20 → 21. Leaving the lighting page (`0x2a650`) saved only those fields
+(`0xa0`, `0xa4`) and the checksum. A fresh menu and fresh helper wake produced
+the new frame; an already loaded helper replayed the old one. Across the eight
+mode indices, menu startup and helper wake frames differed for mode 4 (off
+versus solid in this fixture). Disabled lighting made helper preparation
+return early. In separate tests, the menu and MCU helper both requested
+**file removal** on a bad checksum; the menu wrote defaults. Keep both binary files under native ownership.
+
+**Next attended test:** note the native levels, open Clock, compare shared
+indices and hardware readings before input, step each once, then exit normally.
+Compare the menu's displayed levels and saved file separately. Open Clock again
+and verify the new starting levels, then reverse the steps and return. No
+helper restarts, firmware edits or power tests are needed.
 
 ### What alternative firmware reuses
 
