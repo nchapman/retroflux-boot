@@ -43,6 +43,8 @@ for request in /tmp/system/*; do
 		set_top_led_scale) key=topledvalue ;;
 		set_shoulder_led_scale) key=shoulderledvalue ;;
 		set_f1f2_led_scale) key=f1f2ledvalue ;;
+		bluetooth_turn_on) echo 1 >/record/bt; rm "$request"; continue ;;
+		bluetooth_turn_off) echo 0 >/record/bt; rm "$request"; continue ;;
 		wifi_turn_on) echo 1 >/record/wifiswitch; rm "$request"; continue ;;
 		wifi_turn_off) echo 0 >/record/wifiswitch; rm "$request"; continue ;;
 		*) exit 1 ;;
@@ -85,6 +87,112 @@ EOF
 	chmod +x "$bin/nmcli"
 }
 
+bluetooth_tests() {
+	local address=AA:BB:CC:DD:EE:FF radio=$fixture/sys/class/rfkill/rfkill0
+	provider_refuses 1 bluetooth status
+	provider_refuses 2 bluetooth scan extra
+	provider_refuses 2 bluetooth pair
+	provider_refuses 2 bluetooth power true
+	provider_refuses 2 set bluetooth.enabled 1
+	mkdir -p "$radio"
+	echo bluetooth >"$radio/type"
+	ln -s /record/bt "$radio/state"
+	echo 0 >"$fixture/record/bt"
+	cat >"$fixture/retroflux-bt" <<'EOF'
+#!/bin/sh
+echo "bluetooth $*" >>/record/calls
+case $1 in
+	powered) if [ "$(cat /record/bt)" = 1 ]; then echo true; else echo false; fi ;;
+	power) if [ "$2" = true ]; then echo 1 >/record/bt; else echo 0 >/record/bt; fi ;;
+	status | scan | pair | connect | disconnect | forget | resume) echo '{"enabled":true,"devices":[]}' ;;
+	menu) echo 'nAA:BB:CC:DD:EE:FF=Available  Buds' ;;
+	kind) echo audio ;;
+	wait-audio) while [ ! -f /record/bluealsa-running ]; do /bin/nap 0.01; done ;;
+	route) [ ! -e /record/no-pcm ] ;;
+	*) exit 1 ;;
+esac
+EOF
+	chmod +x "$fixture/retroflux-bt"
+	provider_value '{"enabled":false,"devices":[]}' bluetooth status
+	provider_refuses 1 bluetooth scan
+	absent 'bluetooth scan'
+	provider_value '{"id":"bluetooth.enabled","value":true}' set bluetooth.enabled true
+	boot describe | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["capabilities"]["bluetooth.status"] and any(c["id"]=="bluetooth.enabled" and c["value"] for g in d["groups"] for c in g["settings"])'
+	provider_value '{"enabled":true,"devices":[]}' bluetooth scan
+	local op
+	for op in pair connect disconnect forget; do
+		provider_value '{"enabled":true,"devices":[]}' bluetooth "$op" "$address"
+		called "bluetooth $op $address"
+	done
+	provider_value '{"id":"bluetooth.enabled","value":false}' set bluetooth.enabled false
+	if [[ $device == brick ]]; then absent 'bluetooth power false'; else called 'bluetooth power false'; fi
+	bluetooth_session
+	rm "$fixture/retroflux-bt"
+}
+
+bluetooth_session() {
+	local entry root apps
+	mkdir -p "$work/frontends/"{brick,rg40xxv}
+	cp "$work/retroflux-handheld" "$work/frontends/brick/"
+	cp "$work/retroflux-handheld" "$work/frontends/rg40xxv/"
+	cp "$fixture/retroflux-bt" "$work/shui" "$work/dist/"
+	apps=$(tools/bluetooth-apps.sh "$work/frontends" "$work/dist")
+	if [[ $device == brick ]]; then
+		entry=/mnt/SDCARD/Apps/Retroflux/launch.sh
+		root=$fixture${entry%/*}
+		cp -R "$apps/brick/." "$fixture/mnt/SDCARD/"
+	else
+		entry=/mnt/mmc/Roms/APPS/Retroflux.sh
+		root=$fixture/mnt/mmc/.retroflux/rg40xxv-trial
+		cp -R "$apps/rg40xxv/." "$fixture/mnt/mmc/"
+	fi
+	cat >"$bin/bluealsa" <<'EOF'
+#!/bin/sh
+[ "$*" = '-p a2dp-source --initial-volume=20' ] || exit 1
+trap 'rm -f /record/bluealsa-running; exit 0' TERM
+: >/record/bluealsa-running
+while :; do /bin/nap 0.05; done
+EOF
+	chmod +x "$bin/bluealsa"
+	cat >"$root/shui" <<'EOF'
+#!/bin/sh
+case $2 in
+	progress) shift 6; exec "$@" ;;
+	list)
+		cat >/record/menu
+		read -r choice </record/choices || exit 2
+		grep -q "^$choice=" /record/menu || exit 1
+		grep -vx "$choice" /record/choices >/record/rest
+		mv /record/rest /record/choices
+		echo "$choice" ;;
+	*) exit 1 ;;
+esac
+EOF
+	cat >"$root/retroflux-handheld" <<'EOF'
+#!/bin/sh
+[ "$*" = --device ] || exit 1
+if [ -e /record/no-pcm ]; then
+	[ -z "${ALSA_CONFIG_PATH-}" ] || exit 1
+else
+	[ "$ALSA_CONFIG_PATH" = "$PWD/bluealsa.conf" ] && [ "$RETROFLUX_BT_ADDRESS" = AA:BB:CC:DD:EE:FF ] || exit 1
+fi
+echo "play $RETROFLUX_DEVICE" >>/record/calls
+EOF
+	chmod +x "$root/shui" "$root/retroflux-handheld" "$fixture$entry"
+	printf '%s\n' on scan nAA:BB:CC:DD:EE:FF pair play >"$fixture/record/choices"
+	boot || fail 'Bluetooth session'
+	called "play $device"
+	called 'bluetooth pair AA:BB:CC:DD:EE:FF'
+	called 'bluetooth route AA:BB:CC:DD:EE:FF'
+	called 'bluetooth wait-audio'
+	[[ ! -e $fixture/record/bluealsa-running ]] || fail 'did not stop session audio'
+	touch "$fixture/record/no-pcm"
+	boot || fail 'no PCM fallback'
+	rm "$bin/bluealsa"
+	called 'bluetooth resume AA:BB:CC:DD:EE:FF'
+	called "play $device"
+}
+
 device_tests() {
 	fresh 'device provider'
 	entry=/retroflux-device
@@ -99,7 +207,7 @@ import json, sys
 with open(sys.argv[1]) as f:
     data = json.load(f)
 assert data['version'] == 1
-assert data['capabilities'] == {'battery.status': True, 'wifi.status': True}
+assert data['capabilities'] == {'battery.status': True, 'wifi.status': True, 'bluetooth.status': False}
 controls = {s['id']: s for g in data['groups'] for s in g['settings']}
 assert controls['wifi.enabled']['value'] is True and controls['wifi.enabled']['type'] == 'toggle'
 if sys.argv[2] == 'brick':
@@ -109,6 +217,7 @@ if sys.argv[2] == 'brick':
 else:
     assert list(controls) == ['wifi.enabled']
 PY
+	bluetooth_tests
 	provider_value '{"percent":83,"status":"Discharging"}' battery status
 	provider_value '{"connected":true}' wifi status
 	touch "$fixture/record/offline"
@@ -169,7 +278,7 @@ PY
 	scenario='missing services'
 	provider_refuses 1 set wifi.enabled false
 	provider_refuses 2 set wifi.enabled invalid
-	provider_value '{"version":1,"capabilities":{"battery.status":true,"wifi.status":false},"groups":[]}' describe
+	provider_value '{"version":1,"capabilities":{"battery.status":true,"wifi.status":false,"bluetooth.status":false},"groups":[]}' describe
 	if [[ $device == brick ]]; then echo other >"$vendor"; else echo RG35xxPlus >"$fixture/mnt/vendor/oem/board.ini"; fi
 	provider_refuses 1 describe
 }

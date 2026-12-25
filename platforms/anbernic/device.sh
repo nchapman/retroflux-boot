@@ -6,10 +6,18 @@ identify() {
 
 settings() {
 	group network Network
-	setting wifi.enabled 'Wi-Fi' toggle -
+	setting wifi.enabled 'Wi-Fi' toggle - wifi
+	setting bluetooth.enabled Bluetooth toggle - bluetooth
+}
+
+bt_power() {
+	[ -x "$bt" ] && "$bt" powered
 }
 
 read_setting() {
+	if [ "$1" = bluetooth ]; then
+		bt_power; return
+	fi
 	[ "$(nmcli -w 3 -t networking)" = enabled ] || return 1
 	radio=$(nmcli -w 3 -t radio wifi) || return 1
 	case $radio in
@@ -20,6 +28,9 @@ read_setting() {
 }
 
 write_setting() {
+	if [ "$2" = bluetooth ]; then
+		"$bt" power "$1"; return
+	fi
 	case $1 in
 	true) nmcli -w 3 radio wifi on ;;
 	false) nmcli -w 3 radio wifi off ;;

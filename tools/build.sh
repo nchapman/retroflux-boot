@@ -4,9 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 
 case ${1:-build} in
-build | check) mode=${1:-build} ;;
+build | check | bluetooth) mode=${1:-build} ;;
 *)
-	echo 'Usage: tools/build.sh [build|check]' >&2; exit 2
+	echo 'Usage: tools/build.sh [build|check|bluetooth]' >&2; exit 2
 	;;
 esac
 
@@ -40,6 +40,15 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$prefix-gcc"
 export PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu="$sysroot"
 export PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu="$sysroot/usr/lib/pkgconfig"
 export PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=''
+
+if [ "$mode" != check ]; then
+	# Both firmwares ship GIO. Link against the older Brick ABI.
+	gio=$(PKG_CONFIG_SYSROOT_DIR="$sysroot" PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig" \
+		PKG_CONFIG_PATH='' pkg-config --cflags --libs gio-2.0)
+	# shellcheck disable=SC2086
+	"$prefix-gcc" -Os -s -Wall -Wextra -Werror bluetooth/bluez.c $gio -o dist/retroflux-bt
+	if [ "$mode" = bluetooth ]; then exit 0; fi
+fi
 
 set -- --locked --release --target "$target" --target-dir "$out/cargo" -p shui
 if [ "$mode" = check ]; then

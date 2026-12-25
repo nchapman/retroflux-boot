@@ -6,6 +6,8 @@ root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 payload="$work/handheld build"
+export RETROFLUX_BT="$work/stub bt"
+printf 'stub bt\n' >"$RETROFLUX_BT"
 export SHUI="$work/stub shui" DIST_DIR="$work/releases" VERSION=1.2.3-test
 mkdir -p "$payload/lib/plugins" "$payload/sdk-unused"
 printf 'stub shui\n' >"$SHUI"
@@ -44,6 +46,7 @@ expected = {
     'retroflux-handheld': (Path(work) / 'handheld build/retroflux-handheld').read_bytes(),
 }
 if family == 'tg5040':
+    expected['retroflux-bt'] = b'stub bt\n'
     expected['retroflux-device'] = (Path(work) / 'composed/retroflux-device-brick').read_bytes()
 expected[Path(handoff).name] = boot
 release = Path(os.environ['DIST_DIR']) / f'retroflux-boot-1.2.3-test-{family}.zip'

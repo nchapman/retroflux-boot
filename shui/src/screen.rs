@@ -22,6 +22,7 @@ pub struct Screen {
     viewport: Viewport,
     events: EventPump,
     stick: Option<Joystick>,
+    rg40xxv: bool,
 }
 
 pub fn ui() -> Ui {
@@ -62,14 +63,17 @@ impl Screen {
         // SAFETY: Screen keeps this context current through renderer drop, with
         // default pixel unpack state. No other code uses its GL objects.
         let renderer = unsafe { GlesRenderer::new(Rc::new(gl))? };
+        let rg40xxv = std::env::var("RETROFLUX_DEVICE").as_deref() == Ok("rg40xxv");
         let stick = if interactive {
             let joysticks = sdl.joystick()?;
-            (0..joysticks.num_joysticks()?).find_map(|i| joysticks.open(i).ok())
+            (0..joysticks.num_joysticks()?)
+                .filter_map(|i| joysticks.open(i).ok())
+                .find(|stick| !rg40xxv || stick.name().contains("ANBERNIC-keys"))
         } else {
             None
         };
         if interactive && fullscreen && stick.is_none() {
-            return Err("missing Brick controller".into());
+            return Err("missing handheld controller".into());
         }
         let events = sdl.event_pump()?;
         let ui = ui();
@@ -81,6 +85,7 @@ impl Screen {
             viewport,
             events,
             stick,
+            rg40xxv,
         })
     }
 
@@ -95,6 +100,6 @@ impl Screen {
         let id = self.stick.as_ref().map(Joystick::instance_id);
         self.events
             .poll_iter()
-            .find_map(|event| input::input(event, id))
+            .find_map(|event| input::input(event, id, self.rg40xxv))
     }
 }

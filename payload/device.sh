@@ -4,6 +4,7 @@
 set -u
 unset LD_LIBRARY_PATH
 export LC_ALL=C PATH=/usr/bin:/usr/sbin:/bin:/sbin
+bt=${0%/*}/retroflux-bt
 
 fail() {
 	echo "retroflux-device: $1" >&2
@@ -11,7 +12,7 @@ fail() {
 }
 
 usage() {
-	echo 'usage: retroflux-device describe | get ID | set ID VALUE | wifi status | battery status' >&2
+	echo 'usage: retroflux-device describe | get ID | set ID VALUE | wifi status | battery status | bluetooth status|scan|pair|connect|disconnect|forget [ADDRESS]' >&2
 	exit 2
 }
 
@@ -73,21 +74,40 @@ setting() {
 	printf '}'
 }
 
+bluetooth() {
+	[ -x "$bt" ] || fail 'Bluetooth helper unavailable'
+	enabled=$(bt_power) || fail 'Bluetooth unavailable'
+	if [ "$enabled" = false ] && [ "$1" = status ]; then
+		echo '{"enabled":false,"devices":[]}'
+		return
+	fi
+	[ "$enabled" = true ] || fail 'Bluetooth off'
+	exec "$bt" "$@"
+}
+
 action=${1-} requested=${2-} desired=${3-}
 case $action:$# in
 describe:1 | get:2 | set:3) ;;
+bluetooth:2) case $requested in status | scan) ;; *) usage ;; esac ;;
+bluetooth:3) case $requested in pair | connect | disconnect | forget) ;; *) usage ;; esac ;;
 battery:2 | wifi:2) [ "$requested" = status ] || usage ;;
 *) usage ;;
 esac
 identify || fail 'unsupported device'
 case $action in
+bluetooth)
+	shift
+	bluetooth "$@"
+	;;
 battery) battery_status || fail 'battery unavailable' ;;
 wifi) wifi_status || fail 'Wi-Fi status unavailable' ;;
 describe)
 	battery_ok=false wifi_ok=false
 	battery_status >/dev/null 2>&1 && battery_ok=true
 	wifi_status >/dev/null 2>&1 && wifi_ok=true
-	printf '{"version":1,"capabilities":{"battery.status":%s,"wifi.status":%s},"groups":[' "$battery_ok" "$wifi_ok"
+	bt_ok=false
+	if [ -x "$bt" ] && bt_power >/dev/null 2>&1; then bt_ok=true; fi
+	printf '{"version":1,"capabilities":{"battery.status":%s,"wifi.status":%s,"bluetooth.status":%s},"groups":[' "$battery_ok" "$wifi_ok" "$bt_ok"
 	end_group=
 	settings
 	printf '%s]}\n' "$end_group"

@@ -1,11 +1,12 @@
 # Retroflux Device: one-shot settings provider
 
 `mise run compose` produces `dist/retroflux-device-brick` and
-`dist/retroflux-device-rg40xxv`. Each is a standalone POSIX shell script. Use
-only the matching model's script as `retroflux-device` alongside the frontend.
-The Brick package includes it; the RG40XX V is still an Apps trial, not the
-RG35XX Plus boot target. Neither boot nor the frontend invokes it yet.
-The current scripts leave persistence to the OS and add no daemon or key monitor.
+`dist/retroflux-device-rg40xxv`. Use only the matching model's script as
+`retroflux-device` alongside the frontend. Bluetooth also needs the adjacent
+AArch64 `retroflux-bt` from `mise run bluetooth:build`. The Brick package
+includes both; the V is an Apps trial, not the RG35XX Plus boot target.
+Boot doesn't invoke the providers. The optional Bluetooth trial runs before
+the frontend; it isn't an in-game settings screen.
 
 ## Settings ownership
 
@@ -36,6 +37,11 @@ Enforce the deadline on the whole child process group: stock Brick has no
 | `set ID VALUE` | Same shape, only after confirming the OS reports the requested value |
 | `battery status` | `{"percent":83,"status":"Discharging"}` (Linux power supply status) |
 | `wifi status` | `{"connected":true}` (connection, **not** internet reachability) |
+| `bluetooth status` | `{"enabled":true,"devices":[]}`; includes known BlueZ devices while powered |
+| `bluetooth scan` | Same after eight seconds of discovery; includes cached devices |
+| `bluetooth pair ADDRESS` | Pair, trust and connect; return updated status |
+| `bluetooth connect ADDRESS` | Trust and connect an already paired device; return updated status |
+| `bluetooth disconnect ADDRESS` / `bluetooth forget ADDRESS` | Disconnect or remove via BlueZ; return updated status |
 
 Example `describe` on the V:
 
@@ -59,6 +65,53 @@ and empty groups. `wifi.enabled` is the radio switch, independent of association
 a dedicated Wi-Fi screen can use it alongside `wifi status`. No scanning,
 credentials, joining or forgetting networks in this first version. Switching
 Wi-Fi off can disconnect SSH. Do not test writes remotely over that link.
+
+## Bluetooth Apps trial
+
+Build `retroflux-handheld` for **each** model in the sibling repo. With the
+[CI-pinned UI](../.github/workflows/check.yml) available to shui, run
+`mise run bluetooth:apps` here. The command prints a fresh directory under
+`dist/` with separate `brick/` and `rg40xxv/` trees. No card writes or boot
+hooks. The Brick entry is `Apps/Retroflux/launch.sh`; the [V trial](rg40xxv.md#attended-apps-trial-not-a-boot-package)
+keeps its entry and three-minute limit, including menu time. Preserve existing
+trial data. Supply your own game in the app's `Roms/` directory. Run from the
+stock Apps menu, not over SSH on top of a running menu.
+
+1. Turn Bluetooth on, put the accessory in pairing mode, then choose **Scan
+   for devices**. Select a device and verify its address before pairing.
+   BlueZ owns bonds. The per-request agent supports Just Works only, not PINs
+   or numeric comparison. Allow up to 45 seconds for pairing plus connection
+   time. A failed connect can leave a successful bond; refresh before retrying.
+2. Choose **Start Retroflux** to hand over the screen. The trial remembers
+   the last audio and non-audio choices in `.bluetooth-audio` and
+   `.bluetooth-input`. It retries only paired, trusted devices on launch or
+   re-enable. Disconnect/forget in this screen clears the matching choice.
+   No wake watcher or in-game hot switching. Pairing a controller does not
+   add an external gamepad mapping to the sibling frontend.
+3. Start with headphone volume low. The trial reuses BlueALSA or runs the
+   firmware's A2DP source as a child until exit. For already connected
+   headphones, choose **Use for game audio**. Only a matching playback PCM
+   switches the frontend's `ALSA_CONFIG_PATH`; otherwise the normal output
+   remains selected. No global ALSA changes. Check actual playback, volume,
+   reconnect and return to speakers in an attended session.
+
+`get bluetooth.enabled` and `set bluetooth.enabled true|false` control the
+radio. Brick uses `hardwareservice`'s `bluetooth_turn_on`/`bluetooth_turn_off`
+requests and checks rfkill and BlueZ; the V uses `Adapter1.Powered`. The
+native helper uses GIO with a single system-bus connection per request. It
+never becomes the default agent. A device entry looks like:
+
+```json
+{"address":"AA:BB:CC:DD:EE:FF","name":"Buds","paired":true,"trusted":true,"connected":true,"audio":true}
+```
+
+`audio` indicates the A2DP sink UUID, not playback readiness. Pass the full
+colon-separated address, never a display name. On hardware, both providers
+returned radio status (Brick off, V on). A V scan returned 31 entries and
+released discovery. No radio writes, pairing or audio tests on hardware yet.
+`mise run bluetooth:test` uses a private D-Bus with fake BlueZ and BlueALSA
+interfaces. It requires a C compiler, GIO headers, `dbus-daemon` and PyGObject
+for `/usr/bin/python3` (Ubuntu: `build-essential libglib2.0-dev dbus python3-gi`).
 
 ## Native interfaces and evidence
 

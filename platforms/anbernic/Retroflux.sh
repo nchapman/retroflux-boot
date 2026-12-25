@@ -25,6 +25,10 @@ mkdir -p Roms
 # Use the AArch64 Mali libraries observed in Clock. Don't change the helper's
 # 32-bit library path. Return even if buttons don't work on the first launch.
 status=0
-LD_LIBRARY_PATH=/usr/lib timeout -k 3s 180s ./retroflux-handheld --device || status=$?
+set -- ./retroflux-handheld --device
+if [ -x ./bluetooth.sh ] && [ -x ./retroflux-device ] && [ -x ./retroflux-bt ] && [ -x ./shui ]; then
+	set -- ./bluetooth.sh
+fi
+LD_LIBRARY_PATH=/usr/lib timeout -k 3s 180s "$@" || status=$?
 printf 'Retroflux exited: %s\n' "$status"
 exit "$status"

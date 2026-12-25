@@ -18,6 +18,7 @@ run = "cargo build --locked --workspace"
 [tasks.test]
 description = "Run all headless tests, including both isolated boot matrices"
 depends = [
+  "bluetooth:test",
   "boot:test",
   "boot:busybox",
   "discover:test",
@@ -57,7 +58,7 @@ run = '''
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tools/compose.sh "$work" >/dev/null
-shellcheck "$work"/boot-*.sh "$work"/retroflux-device-* platforms/anbernic/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
+shellcheck "$work"/boot-*.sh "$work"/retroflux-device-* platforms/anbernic/Retroflux.sh platforms/trimui/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
 '''
 
 [tasks.check]
@@ -73,6 +74,20 @@ run = [{ task = "check" }, { task = "shui:check" }, { task = "shui:smoke" }]
 [tasks.compose]
 description = "Compose standalone boot scripts and model-specific device providers"
 run = "tools/compose.sh"
+
+[tasks."bluetooth:test"]
+description = "Exercise the native helper against a private BlueZ test bus"
+run = "tests/bluez.sh"
+
+[tasks."bluetooth:build"]
+description = "Build the AArch64 BlueZ helper and compose device providers"
+depends = ["compose"]
+run = "tools/build.sh bluetooth"
+
+[tasks."bluetooth:apps"]
+description = "Stage both Bluetooth Apps trials under dist/ using sibling handheld builds"
+depends = ["compose", "shui:build"]
+run = "tools/bluetooth-apps.sh"
 
 [tasks."boot:test"]
 description = "Test boot in Bubblewrap with host tools [FAMILY]"

@@ -253,7 +253,8 @@ build synchronization with the stock UI or require users to launch it.
 
 The current [Retroflux Device](docs/device.md) providers are one-shot proxies
 to the running OS. The Brick and RG40XX V providers describe available controls and
-read back native state. The frontend owns the UI, including the Wi-Fi screen;
+read back native state. The optional Apps trial uses shui for Bluetooth before
+launching the frontend. The frontend will own in-session device screens;
 boot doesn't apply settings or start a service. Keep physical device controls
 separate from frontend preferences and game mappings. No Miyoo provider yet.
 
