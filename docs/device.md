@@ -76,6 +76,47 @@ Wi-Fi off can disconnect SSH. Do not test writes remotely over that link.
   after a menu transition or reboot. Confirm these separately in an attended
   Apps session before relying on changes.
 
+## RG40XX V: reuse the buttons before adding sliders
+
+Read-only audit on the [V image](rg40xxv.md) (`20260521`). The stock menu
+exits for Apps. Its settings screen isn't a service. The [trial launcher](../platforms/anbernic/Retroflux.sh)
+already follows Clock's `volumeCtrl.dge` convention; `.next` owns `mcuCtrl.dge`.
+Don't run a second instance of either. The paths below are observations, not
+instructions to write sysfs, drive the mixer or take over the serial port.
+
+- **Volume ±:** the installed `/mnt/mod/ctrl/volumeCtrl.dge` (identical to
+  `/usr/bin/volumeCtrl.dge`) reads `openbor_volume` under
+  `/sys/class/power_supply/axp2202-battery/` at startup. Levels 0–10 map to
+  `0,5,10,16,19,21,23,25,27,29,31` on card 0's `lineout volume` (vendor
+  `tinymixer get 2`, ALSA numid 3). Don't infer the user's level from the mixer:
+  under `dmenu.bin` the shared level was 0 while the mixer read 31.
+- **MENU + Volume ±:** the same helper reads `brightness` in that directory
+  on first use. Levels 0–7 map to LCD values `5,10,20,50,70,140,200,255` via
+  `/dev/disp`; the helper skips applying the change on HDMI. The default
+  input map matches the V's device tree (MENU 312, Volume + 115, − 114).
+- **Shared levels aren't setters.** The helper caches both indices, applies
+  changes itself and writes the indices back. The menu exports levels and
+  re-reads them on the `/tmp/boot.ini` return path. A parallel setter risks
+  the next button press jumping to the helper's cached value. First compare
+  these two read-only attributes before/after button presses in an attended
+  Apps session and after menu return. Check for a conflicting MENU action.
+  If confirmed, expose status or shortcut hints, not writable sliders.
+- **Stick RGB:** the menu held `/dev/ttyS5`. `mcuCtrl.dge` checks and loads
+  `/mnt/data/dmenu/mculed_attr.ini` once at startup (180 bytes of binary
+  settings plus CRC, not text). It uses cached settings for wake and joystick
+  effects. No live configuration interface found. Leave enable, color, mode,
+  brightness and speed in the native menu. The mod's `mod_set/set.py`
+  `handle_led` controls `work_led` and launch flags, **not** stick lighting.
+
+Static references (SHA-256 prefixes and ARM addresses): `volumeCtrl.dge`
+`3b42a5380059` at `0x110ac`, `0x11218`, `0x11e9c`, `0x114f4`, `0x13564`;
+`dmenu.bin` `9a1b4dfff023` at `0x125a4`, `0x1261c`, `0x29a1a`, `0x2a4d8`;
+`mcuCtrl.dge` `54857a37f0bc` at `main`, `setMcuLed_prepare`,
+`mcuLed_wakeup_to_device` and `init_serial`. No physical button or LED
+changes tested. These observations do not establish RG35XX Plus behavior.
+
+## Provider tests
+
 Run `mise run boot:test -- tg5040 rg40xxv` and `mise run boot:busybox -- tg5040 rg40xxv`
 for the sandboxed command contract and simulated native writes. Never run a
 device script directly on the host.
