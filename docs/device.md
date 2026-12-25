@@ -115,6 +115,40 @@ Static references (SHA-256 prefixes and ARM addresses): `volumeCtrl.dge`
 `mcuLed_wakeup_to_device` and `init_serial`. No physical button or LED
 changes tested. These observations do not establish RG35XX Plus behavior.
 
+### Saved settings versus live controls
+
+The [cbepx Stock OS mod's H700 profile](https://github.com/cbepx-me/Anbernic-H700-RG-xx-StockOS-Modification/blob/9511ace9e40a6aea4d4cbf2d6a4215c3541ac2f4/Modify_System_Settings/mod_set/dmenu_attr.py#L464-L480)
+matches the size and checksum of our 140-byte `/mnt/data/dmenu/dmenu_attr.ini`
+capture. This is the menu's **saved** state, not the separate RGB file or a
+live settings service. Compare the three readings from the menu session:
+
+| Setting | Saved index | Shared index | Hardware reading |
+| --- | --- | --- | --- |
+| Brightness | 0 at `0x18` (UI level 1) | 5 | LCD backlight 5, matching index 0, not index 5 (140) |
+| Volume | 0 at `0x24` | 0 | Lineout 31; not a measure of menu sound level |
+
+Don't report the shared index as current brightness under the menu. The
+important measurement is **at Apps handoff**, before the first button press:
+check whether the menu refreshed the indices the helper will use. Compare
+again after one step and after return. No need to edit either settings file.
+
+### What alternative firmware reuses
+
+[BaseOS](https://github.com/pvaibhav/BaseOS/blob/9ec61bc4e829acc2b619063d4eb0bc12c6fd8de5/rootfs/src/charger-wait.c#L18-L35)
+reads and restores LCD brightness through `/dev/disp` during charger boot.
+No Brick-style runtime settings service was apparent in its rootfs. [NextUI](https://github.com/LoveRetro/NextUI/blob/b6ec1343c0a2636ddaf2502fde52cff237c67377/workspace/h700/libmsettings/msettings.c)
+and [spruceOS](https://github.com/spruceUI/spruceOS/blob/d2bdcdf0c7bdb011326a02b0997b81fec5fae62a/spruce/scripts/platform/h700/AnbernicXXCommon.sh#L677-L745)
+manage their own levels and drive the display and mixer directly. Their scales
+are not the stock indices.
+
+[muOS](https://github.com/MustardOS/internal/blob/a05b4843093eb5e0e1abc0044b74c727a325eab6/script/device/rgb.sh#L506-L593)
+and [NextUI](https://github.com/LoveRetro/NextUI/blob/b6ec1343c0a2636ddaf2502fde52cff237c67377/workspace/h700/platform/led.c#L6-L27)
+show that the MCU itself runs solid color, three breathing rates and two
+variable-speed rainbow modes. No animation daemon is necessary. [NextUI's V tests](https://github.com/pvaibhav/NextUI/wiki/H700-port-08-Testing-status/d2319f5a1b94400bfe915dadb864e88ad9a68d71)
+report one populated ring and a free serial port. That's a useful option for a
+frontend with exclusive control, not evidence that we can share the port with
+`mcuCtrl.dge` or preserve joystick-reactive effects in an Apps session.
+
 ## Provider tests
 
 Run `mise run boot:test -- tg5040 rg40xxv` and `mise run boot:busybox -- tg5040 rg40xxv`
