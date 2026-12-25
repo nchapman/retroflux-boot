@@ -53,7 +53,7 @@ Rules:
   with explicit model checks and exceptions in the scripts. Keep the existing
   boot directory names, package IDs and on-card paths stable.
 - **Retroflux knows only its environment and first presentation** (§9).
-- **Keep hardware policy with the vendor.** No direct CPU, GPIO, mixer,
+- **Keep hardware tuning out of boot.** No direct CPU, GPIO, mixer,
   radio, module, framebuffer or PMIC tuning. Don't start services just because
   they appear in a process list, or kill processes by name. Require a known
   owner for each action in each launch mode.
@@ -246,8 +246,13 @@ rolls back at session end, never interrupts play or blocks a waiting launcher.
 
 ### Device configuration
 
-[Retroflux Device](docs/device.md) is an optional, one-shot proxy to the
-running OS. The Brick and RG40XX V providers describe available controls and
+**Reuse OS tools, not the stock menu's settings files.** Retroflux is the
+primary UI. For each setting, use a reliable OS tool or service when available.
+Otherwise Retroflux can manage and persist the setting independently. Don't
+build synchronization with the stock UI or require users to launch it.
+
+The current [Retroflux Device](docs/device.md) providers are one-shot proxies
+to the running OS. The Brick and RG40XX V providers describe available controls and
 read back native state. The frontend owns the UI, including the Wi-Fi screen;
 boot doesn't apply settings or start a service. Keep physical device controls
 separate from frontend preferences and game mappings. No Miyoo provider yet.

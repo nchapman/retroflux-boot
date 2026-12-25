@@ -5,8 +5,18 @@
 only the matching model's script as `retroflux-device` alongside the frontend.
 The Brick package includes it; the RG40XX V is still an Apps trial, not the
 RG35XX Plus boot target. Neither boot nor the frontend invokes it yet.
-No daemon, startup changes, replacement key monitor or Retroflux settings
-file. The OS owns all persistence.
+The current scripts leave persistence to the OS and add no daemon or key monitor.
+
+## Settings ownership
+
+Choose per setting. Use a reliable OS tool or service when available. If it
+only applies a value, Retroflux can remember it. If there's no suitable tool,
+Retroflux can own both application and persistence. Keep device settings
+separate from frontend preferences and game mappings.
+
+Stock UI compatibility is a side effect, not a requirement. Don't mirror
+values into private menu files. Give shortcuts and sliders the same writer
+so they agree even when the stock menu never runs.
 
 ## Protocol v1
 
@@ -78,6 +88,9 @@ Wi-Fi off can disconnect SSH. Do not test writes remotely over that link.
 
 ## RG40XX V: reuse the buttons before adding sliders
 
+These constraints apply to the **Apps trial** while stock helpers are active.
+A standalone frontend need not reproduce the menu handoff or its save format.
+
 Read-only audit on the [V image](rg40xxv.md) (`20260521`). The stock menu
 exits for Apps. Its settings screen isn't a service. The [trial launcher](../platforms/anbernic/Retroflux.sh)
 already follows Clock's `volumeCtrl.dge` convention; `.next` owns `mcuCtrl.dge`.
@@ -104,8 +117,8 @@ instructions to write sysfs, drive the mixer or take over the serial port.
 - **Stick RGB:** the menu held `/dev/ttyS5`. `mcuCtrl.dge` checks and loads
   `/mnt/data/dmenu/mculed_attr.ini` once at startup (180 bytes of binary
   settings plus CRC, not text). It uses cached settings for wake and joystick
-  effects. No live configuration interface found. Leave enable, color, mode,
-  brightness and speed in the native menu. The mod's `mod_set/set.py`
+  effects. No live configuration interface found. Don't send competing lighting
+  commands while this helper is running. The mod's `mod_set/set.py`
   `handle_led` controls `work_led` and launch flags, **not** stick lighting.
 
 Static references (SHA-256 prefixes and ARM addresses): `volumeCtrl.dge`
@@ -133,7 +146,7 @@ what's on screen.
 
 ### Offline round-trip experiments (V, `20260521`)
 
-**Use the stock helper for changes and let the menu save them.** Don't copy
+**In the Apps trial, let the stock helper and menu handle changes.** Don't copy
 levels back from a Retroflux preference file on exit. In particular, restoring
 an app's *starting* levels would discard the user's *new* choices.
 
