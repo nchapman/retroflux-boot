@@ -106,9 +106,18 @@ never becomes the default agent. A device entry looks like:
 ```
 
 `audio` indicates the A2DP sink UUID, not playback readiness. Pass the full
-colon-separated address, never a display name. On hardware, both providers
-returned radio status (Brick off, V on). A V scan returned 31 entries and
-released discovery. No radio writes, pairing or audio tests on hardware yet.
+colon-separated address, never a display name.
+
+**Hardware checks (stock menus running, over SSH).** The Brick started
+with rfkill off and no BlueZ adapter. `set bluetooth.enabled true` succeeded;
+rfkill, `shmvar btswitch` and BlueZ agreed. The firmware started BlueALSA
+with `-p a2dp-source`. The V was already powered; a temporary BlueALSA child
+registered the same profile. Both helpers confirmed manager readiness and
+both adapters advertised the Audio Source UUID. Concurrent scans returned
+21 entries on Brick and 34 on the V, with `Discovering=false` afterwards.
+The Brick ran from RAM because no card was mounted. Neither trial has yet
+verified the interactive screen, pairing, playback or reconnect on hardware.
+
 `mise run bluetooth:test` uses a private D-Bus with fake BlueZ and BlueALSA
 interfaces. It requires a C compiler, GIO headers, `dbus-daemon` and PyGObject
 for `/usr/bin/python3` (Ubuntu: `build-essential libglib2.0-dev dbus python3-gi`).
@@ -134,7 +143,8 @@ for `/usr/bin/python3` (Ubuntu: `build-essential libglib2.0-dev dbus python3-gi`
   and volume helpers provide a configuration API.
 - **Both.** Read capacity and status from the `axp2202-battery` power supply.
   The composed scripts returned `describe`, `get wifi.enabled`, `wifi status`
-  and `battery status` on both devices over SSH. **No live writes tested.**
+  and `battery status` on both devices over SSH. Outside the Bluetooth
+  enable test above, no live settings writes were tested.
   Shared-state readback does not establish a physical effect or persistence
   after a menu transition or reboot. Confirm these separately in an attended
   Apps session before relying on changes.
