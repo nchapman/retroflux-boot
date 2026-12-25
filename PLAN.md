@@ -258,6 +258,98 @@ launching the frontend. The frontend will own in-session device screens;
 boot doesn't apply settings or start a service. Keep physical device controls
 separate from frontend preferences and game mappings. No Miyoo provider yet.
 
+### Device settings rollout — Brick and RG40XX V
+
+**Goal:** use one **Settings → Device** screen in Retroflux without visiting
+stock settings or running a separate configuration app. Prove it under Apps
+first. The [provider protocol and hardware evidence](docs/device.md) describe
+what exists today; the work below is planned unless marked verified.
+
+| Row | Brick today | RG40XX V today | Target interaction |
+| --- | --- | --- | --- |
+| Brightness | Native 0–10, read verified | Stock MENU + Volume ± helper; no reliable live getter | Slider and physical shortcut agree |
+| Volume | Native 0–20, read verified | Stock Volume ± helper; no provider slider | Slider and buttons control the active output |
+| Wi-Fi | `shmvar` / `hardwareservice` and `wpa_cli` | NetworkManager `nmcli` | Connection summary → toggle, scan, join, reconnect, forget |
+| Bluetooth | Native power-on and BlueZ discovery verified | BlueZ discovery verified with radio already on | Connection summary → toggle, scan, pair, connect, disconnect, forget |
+| LED lighting | Enable and three levels readable | Stick ring owned by `mcuCtrl.dge` in Apps | One on/off switch; preserve existing levels |
+| Sleep after | Stock power policy; no timeout control yet | No verified safe automatic sleep path | Off or a short list of idle intervals, only when enforceable |
+| Time zone | Not implemented | Not implemented | Searchable region/city selection and local time preview |
+| Device information | Battery and charging state verified | Battery and charging state verified | Read-only model, firmware, Retroflux version and battery |
+
+Wi-Fi status reads work on both. Wi-Fi, brightness, volume and LED writes
+have only been simulated. Bluetooth pairing, audible output and reconnect
+still need real accessories. Don't equate a discovered controller with working
+in-game input. No codec, RGB effect, mixer, clock-speed or power-policy editor.
+
+#### Ownership and failure behavior
+
+- **This repo:** ship one model-checked `retroflux-device` beside the frontend.
+  Keep one-shot JSON requests and native helpers here. Extend `describe` with
+  capabilities for supported operations, choices and read-only values. The
+  existing `wifi.status` flag alone must not imply that joining is supported.
+  Keep existing v1 requests compatible; document new shapes in [device.md](docs/device.md)
+  and test them before the frontend depends on them.
+- **Retroflux workspace:** render the screen, keyboard and confirmations.
+  Run requests off the UI thread with deadlines, serialize writes and coalesce
+  slider repeats. Read back the applied value on release, screen entry, wake
+  and after errors. A timeout doesn't prove a write was cancelled. Show a
+  retryable error rather than saving an unconfirmed change. Hide unsupported
+  rows; show shortcuts instead of fictional sliders. A missing provider must
+  not delay startup or block play.
+- **One writer per control, per launch mode.** If the OS applies and remembers
+  a value, use it directly. If it only applies it, remember the last confirmed
+  value. Otherwise own both only after verifying exclusive hardware access.
+  Store Retroflux-owned values under the device's `.userdata` tree, scoped by
+  model, outside the update swap, frontend preferences and game mappings.
+  Validate on load, replace atomically and reapply at session start or wake
+  only where needed. Never replay stale settings over stock helpers, patch
+  menu files or put credentials in this store. Boot remains uninvolved.
+
+#### Delivery order and acceptance checks
+
+1. **Connect the frontend to both providers.** Start with Device information,
+   battery and connection status. Exercise the same screen against both real
+   `describe` shapes and fixtures for missing, malformed and older providers.
+   Verify navigation, Back, focus after refresh and continued play without a
+   provider. Keep the pre-launch Bluetooth trial until the replacement works.
+2. **Finish physical controls.** On Brick, change and restore brightness,
+   volume and lighting in an attended session. Compare native readback with
+   the panel, audible output and LEDs. Alternate sliders and buttons; the next
+   press must not jump. On the V, verify the helper shortcuts and MENU chord
+   during gameplay. Keep Apps shortcut-only where appropriate. For standalone
+   mode, prove exclusive display, mixer and MCU ownership before adding V
+   sliders or the ring switch. Don't stop stock helpers to make Apps tests pass.
+3. **Finish Wi-Fi on both.** Use the existing supplicant on Brick and
+   NetworkManager on the V. Prove each can save and forget a network without
+   the stock menu. Start with open and personal-password networks. Distinguish
+   saved, connected and available networks; handle duplicate names, wrong
+   passwords, cancellation and an empty scan. Pass secrets privately, never in
+   arguments, logs or responses. Verify reconnect after relaunch and removal
+   after forget. Test radio-off and network changes locally, not over Wi-Fi SSH.
+4. **Move Bluetooth into Device.** Reuse the shipped BlueZ operations. Test
+   with a named headset and controller on each model. Confirm trust, reconnect
+   on launch, explicit disconnect and forget. Move the trial's audio selection
+   into the session: reopen playback on the confirmed headphone PCM and return
+   to speakers on loss. Verify audible sound, volume and uninterrupted gameplay.
+   Handle gamepad mapping and hotplug in the frontend, not the radio provider.
+   Remove the extra shui prompt only after these paths work in the frontend.
+5. **Add time zone, then sleep.** Check available zone data and OS setters.
+   If no reliable setter exists, persist a validated zone ID and apply it to
+   the Retroflux session; verify local timestamps across a daylight-saving
+   boundary without changing the hardware clock. For sleep, first prove the
+   [power and wake checks](#11-verification-criteria) per model. Use one idle
+   timer, reset on input, and never sleep during saves, updates or an active
+   settings operation. Verify pause, wake, input reset, audio and radio recovery.
+   Screen blanking isn't suspend. Leave the row out where safe sleep is unresolved.
+6. **Sign off separately per model and launch mode.** Run `mise run check`,
+   including both Bubblewrap matrices and private D-Bus tests, plus the
+   frontend's headless tests. In an attended Apps trial, change settings,
+   play, save, quit and relaunch. Verify the intended persistence, fallback on
+   missing services, and clean helper teardown. Record firmware, results and
+   remaining limitations in [device.md](docs/device.md). Standalone support
+   additionally requires the [boot and recovery gates](#10-staged-hardware-plan);
+   an Apps pass is not a boot pass.
+
 ## 7. Repository
 
 See [README.md](README.md) for setup and [mise.toml](mise.toml) for the task
