@@ -284,6 +284,23 @@ generated boot scripts, cross-build cache and archives are not tracked.
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.
 
+### Runtime preferences (proposed, not implemented)
+
+`retroflux-handheld` should detect capabilities, not firmware names. Use
+OS-provided Vulkan on BaseOS or any other firmware only when a hardware GPU
+supports the required features and can present frames. A working loader or
+CPU device (Lavapipe) isn't enough. Log why a renderer was skipped and fall
+back to GLES or a native backend such as MI_GFX where available. Don't bundle
+GPU drivers or change system graphics configuration.
+
+Leave preferences unset for automatic selection. Launchers may supply defaults
+when hardware tests justify them, but preserve user overrides. For example,
+`export RETROFLUX_RENDERER="${RETROFLUX_RENDERER:-gles}"` would prefer GLES,
+not require it. Keep renderer, audio buffering, vsync and rotation independent
+(candidate variables: `RETROFLUX_RENDERER`, `RETROFLUX_AUDIO_BUFFER_MS`,
+`RETROFLUX_VSYNC`, `RETROFLUX_ROTATION`) rather than tying them to firmware
+flags such as `--onion` or `--lessui`.
+
 ## 10. Staged hardware plan
 
 Host packaging, rollback, shui and headless ARM smoke tests exist. The gates
