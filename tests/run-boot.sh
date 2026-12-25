@@ -15,7 +15,7 @@ tools/compose.sh "$work/dist" >/dev/null
 # are fixtures. Copy regular utilities rather than exposing all of /usr/bin.
 bin=$work/bin
 mkdir "$bin"
-for tool in sh cat grep mkdir rm mv cp chmod cmp tar gzip date mktemp strings; do
+for tool in sh cat grep ln mkdir rm mv cp chmod cmp tar gzip date mktemp strings; do
 	cp -L "$(type -P "$tool")" "$bin/$tool"
 done
 # Exercise the real ash interpreter (including RAM re-exec), tar and binary
@@ -27,7 +27,7 @@ if [[ ${1:-} == --busybox ]]; then
 		echo 'Install BusyBox or set BUSYBOX=/path/to/busybox' >&2; exit 1
 	}
 	cp -L "$busybox" "$bin/busybox"
-	for tool in sh tar gzip strings; do ln -sf busybox "$bin/$tool"; done
+	for tool in sh tar gzip strings ln; do ln -sf busybox "$bin/$tool"; done
 fi
 mv "$bin/mv" "$bin/move"
 cat >"$bin/mv" <<'EOF'
@@ -55,6 +55,7 @@ cat >"$bin/pidof" <<'EOF'
 case $1 in
 	trimui_inputd) [ -f /record/inputd-running ] ;;
 	volumeCtrl.dge) [ -f /record/volume-running ] ;;
+	keymon | hardwareservice) [ -f "/record/$1" ] ;;
 	*) exit 1 ;;
 esac
 EOF
@@ -192,6 +193,10 @@ boot() {
 		--ro-bind "$fixture/proc" /proc --bind "$fixture/record" /record
 		--bind "$fixture/mnt" /mnt --ro-bind "$fixture/trimui" /usr/trimui
 	)
+	if [[ $entry == /retroflux-device ]]; then
+		args+=(--ro-bind "$work/dist/retroflux-device-$device" "$entry"
+			--bind "$fixture/tmp" /tmp --ro-bind "$fixture/etc" /etc)
+	fi
 	if [[ $family == miyoo ]]; then
 		args+=(--ro-bind "$fixture/customer" /customer --ro-bind-try "$fixture/fb0" /dev/fb0)
 		if [[ -e $fixture/record/fail-ram ]]; then args+=(--ro-bind "$fixture/record" /tmp); fi
@@ -720,6 +725,9 @@ EOF
 	[[ ! -e $system && ! -e $card/Retroflux.tar.gz ]] || fail 'did not reject incomplete Mini payload'
 }
 
+# shellcheck source=tests/device.sh
+source tests/device.sh
+
 if (($# == 0)); then set -- tg5040 rg35xxplus rg40xxv miyoo; fi
 for family in "$@"; do
 	case $family in
@@ -727,13 +735,18 @@ for family in "$@"; do
 		device=brick
 		common
 		brick_tests
+		device_tests
 		;;
 	rg35xxplus)
 		device=rg35xxplus
 		common
 		anbernic_tests
 		;;
-	rg40xxv) app_tests ;;
+	rg40xxv)
+		device=rg40xxv
+		app_tests
+		device_tests
+		;;
 	miyoo) miyoo_tests ;;
 	*)
 		echo "Unknown family: $family" >&2; exit 1

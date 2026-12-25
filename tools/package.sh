@@ -90,6 +90,8 @@ copy_file(boot, system / 'boot.sh', 0o755)
 copy_file(boot, system / entry_name, 0o755)
 launcher = root / ('platforms/miyoo/launch.sh' if family == 'miyoo' else 'payload/launch.sh')
 copy_file(launcher, system / os.environ['ENTRY'], 0o755)
+if family == 'tg5040':
+    copy_file(work / 'retroflux-device-brick', system / 'retroflux-device', 0o755)
 if ui := os.environ['BOOT_UI']:
     copy_file(Path(os.getenv('SHUI', root / 'dist/shui')), system / ui, 0o755)
 frontend = os.environ['FRONTEND']

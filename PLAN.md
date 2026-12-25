@@ -244,6 +244,14 @@ LessUI variables are required. An optional `ready\n` write after the first
 presentation is best effort: failure logs a diagnostic and conservatively
 rolls back at session end, never interrupts play or blocks a waiting launcher.
 
+### Device configuration
+
+[Retroflux Device](docs/device.md) is an optional, one-shot proxy to the
+running OS. The Brick and RG40XX V providers describe available controls and
+read back native state. The frontend owns the UI, including the Wi-Fi screen;
+boot doesn't apply settings or start a service. Keep physical device controls
+separate from frontend preferences and game mappings. No Miyoo provider yet.
+
 ## 7. Repository
 
 See [README.md](README.md) for setup and [mise.toml](mise.toml) for the task

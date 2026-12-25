@@ -43,6 +43,8 @@ expected = {
     'shui': b'stub shui\n', 'lib/plugins/test.so': b'stub library\n',
     'retroflux-handheld': (Path(work) / 'handheld build/retroflux-handheld').read_bytes(),
 }
+if family == 'tg5040':
+    expected['retroflux-device'] = (Path(work) / 'composed/retroflux-device-brick').read_bytes()
 expected[Path(handoff).name] = boot
 release = Path(os.environ['DIST_DIR']) / f'retroflux-boot-1.2.3-test-{family}.zip'
 with zipfile.ZipFile(release) as z:

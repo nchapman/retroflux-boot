@@ -21,3 +21,17 @@ for platform_sh in "$root"/platforms/*/platform.sh; do
 	chmod +x "$target"
 	echo "$target"
 done
+
+# Apps providers are model-specific, independent of the boot family matrix.
+compose_device() {
+	target="$out/retroflux-device-$1"
+	{
+		echo '#!/bin/sh'
+		echo "# Generated from platforms/$2/device.sh and payload/device.sh."
+		cat "$root/platforms/$2/device.sh" "$root/payload/device.sh"
+	} >"$target"
+	chmod +x "$target"
+	echo "$target"
+}
+compose_device brick trimui
+compose_device rg40xxv anbernic

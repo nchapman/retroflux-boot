@@ -57,7 +57,7 @@ run = '''
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tools/compose.sh "$work" >/dev/null
-shellcheck "$work"/boot-*.sh platforms/anbernic/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
+shellcheck "$work"/boot-*.sh "$work"/retroflux-device-* platforms/anbernic/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
 '''
 
 [tasks.check]
@@ -71,7 +71,7 @@ run = [{ task = "check" }, { task = "shui:check" }, { task = "shui:smoke" }]
 
 # Device scripts only run inside their test sandboxes.
 [tasks.compose]
-description = "Write a standalone dist/boot-<family>.sh per family"
+description = "Compose standalone boot scripts and model-specific device providers"
 run = "tools/compose.sh"
 
 [tasks."boot:test"]
