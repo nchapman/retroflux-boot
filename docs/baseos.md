@@ -226,12 +226,36 @@ The separate uninstrumented muted probe passed pause, preview and load
 at 58.4 fps with one stall and no underruns. TF1 write counters were
 unchanged. Audible response, physical keys and headphones remain untested.
 
+### Library shortcuts
+
+In the supervised `library` trial, tap **Volume −/+** to step the muted
+speaker level. Hold **Menu** and tap **Volume −/+** for brightness. Both
+orders of overlapping presses count as a chord. Menu alone acts on release.
+Wait for readback between steps. Neither shortcut adjusts hardware during
+a game or pause. There is no extra key reader, input grab or change to Power.
+
+The V's live device tree labels Menu, Volume − and Volume + as Linux codes
+312, 114 and 115. The controller advertises 304–316, 354, 1, 114 and 115 in
+[SDL 2.26.1 enumeration order](https://github.com/libsdl-org/SDL/blob/release-2.26.1/src/joystick/linux/SDL_sysjoystick.c#L965-L985).
+That predicts raw joystick buttons **8, 15 and 16**. Confirm with physical
+presses before relying on this mapping. The second keyboard device isn't
+another source of shortcuts.
+
+A temporary build sent those joystick events through SDL on the V. Volume +
+changed gain from 0 to 1 with SPK off. Menu + Volume − in both press orders
+stepped the LCD from 50 to 48 without leaving the library. Pressing both
+volume directions together did nothing. Framebuffer captures showed the
+transient readback, return of clock and battery, and **Device** at brightness
+8/10 and speaker 1/6 (muted). During Vulkan Pulse the same shortcuts made
+no level requests and left the game visible. A second run exited normally
+with Menu. Both runs restored the mixer and LCD; TF1 write counters held.
+
 ### What the hardware showed
 
 | Test | Observed |
 | --- | --- |
 | Live library handoff | About 0.29 s from the launcher's RAM `started` event to first `ready` creation over ADB, not power-on to visible library. Framebuffer capture showed Library, pulse and All Games. At that sample Handheld RSS was 41,744 KiB, supervisor 932 KiB. |
-| Input | SDL opened `ANBERNIC-keys` (17 buttons, four axes, one hat). No physical key mapping inferred. |
+| Input | SDL opened `ANBERNIC-keys` (17 buttons, four axes, one hat). [System keys](#library-shortcuts) tested with scripted SDL events only. |
 | TF2 Pulse (initial GLES baseline) | SDL `mali`, 640×480, Mali-G31 GLES 3.2, shared GLES. Both muted and low speaker trials reported 180 presentations, 59.8 fps, zero stalls, pause, save preview, load and library restoration, exit 0. SDL logged missing `setterm` at window setup/teardown. |
 | Playback | 48 kHz stereo, S32_LE, 2,048-frame periods. Each TF2 probe reported 149,504 played, no drops, underruns, xruns or timeouts. With SPK on, lineout read 6/31 and the PCM hardware pointer advanced. Audibility and quality need ears. |
 | Failure | The library deadline returned 124. TERM sent to our supervisor during a separate muted Pulse run returned 143. The PCM closed, mixer snapshot matched its baseline and no child remained. |
