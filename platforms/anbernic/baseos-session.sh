@@ -19,6 +19,13 @@ library | listen | probe | speaker) ;;
 *) exit 1 ;;
 esac
 
+# A separate, disposable simulation request. Never combine with sound.
+if [ -e "$ram/power" ]; then
+	[ "$mode" = library ] || exit 1
+	read -r RETROFLUX_TRIAL_POWER <"$ram/power" || exit 1
+	export RETROFLUX_TRIAL_POWER
+fi
+
 # Never open the firmware's default PCM: its hooks turn the speaker on at
 # full digital gain. Accept only an idle, known codec without headphones.
 idle() {

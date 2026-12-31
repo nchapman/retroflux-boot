@@ -2,6 +2,7 @@
 
 mod battery;
 mod panel;
+mod power;
 mod protocol;
 mod volume;
 
@@ -120,10 +121,29 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     } else {
         verify_trial_device().ok()
     };
+    let power = if let Some(value) = env::var_os("RETROFLUX_TRIAL_POWER") {
+        if identity.is_none() || !matches!(playback, Some(volume::Playback::Muted)) {
+            return Err(io::Error::other(
+                "power trial requires verified muted library",
+            ));
+        }
+        let trial = power::Trial::parse(&value)?;
+        let (server, client) = UnixStream::pair()?;
+        Some((trial, server, client))
+    } else {
+        None
+    };
+    let power_fd = power.as_ref().map(|(_, _, client)| client.as_raw_fd());
     // SAFETY: still single-threaded; no environment references are live.
     // Our pre_exec calls execv directly, before Command applies any env edits.
     unsafe {
         env::set_var("RETROFLUX_SESSION_FD", fd.to_string());
+        env::remove_var("RETROFLUX_TRIAL_POWER");
+        if let Some(fd) = power_fd {
+            env::set_var("RETROFLUX_POWER_FD", fd.to_string());
+        } else {
+            env::remove_var("RETROFLUX_POWER_FD");
+        }
         env::remove_var("RETROFLUX_TRIAL_PANEL");
         env::remove_var("RETROFLUX_TRIAL_VOLUME");
         if let Some((model, firmware)) = identity {
@@ -155,7 +175,7 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     } else {
         None
     };
-    let mut child = match launch(probe, signals, fd) {
+    let mut child = match launch(probe, signals, fd, power_fd) {
         Ok(child) => child,
         Err(error) => {
             eprintln!("session: cannot launch frontend: {error}");
@@ -164,6 +184,15 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     };
 
     drop(client);
+    if let Some((trial, server, client)) = power {
+        drop(client);
+        if let Err(error) = std::thread::Builder::new()
+            .name("simulated-power".into())
+            .spawn(move || trial.serve(server))
+        {
+            eprintln!("session: power simulation unavailable: {error}");
+        }
+    }
     let speaker = lease.as_ref().map(|lease| lease.controller(child.id()));
     // Spawn after fork with the supervision signals still blocked. This
     // optional worker never owns the child deadline. The launcher restores
@@ -213,7 +242,12 @@ fn terminate(child: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
-fn launch(probe: bool, signals: libc::sigset_t, fd: RawFd) -> io::Result<Child> {
+fn launch(
+    probe: bool,
+    signals: libc::sigset_t,
+    fd: RawFd,
+    power_fd: Option<RawFd>,
+) -> io::Result<Child> {
     let parent = std::process::id();
     let path = c"./retroflux-handheld";
     let mut command = Command::new(path.to_str().unwrap());
@@ -232,10 +266,12 @@ fn launch(probe: bool, signals: libc::sigset_t, fd: RawFd) -> io::Result<Child> 
             if libc::sigprocmask(libc::SIG_UNBLOCK, &signals, ptr::null_mut()) == -1 {
                 return Err(io::Error::last_os_error());
             }
-            // Only the client endpoint crosses exec; the parent still
-            // owns it until spawn returns. F_SETFD takes an integer.
-            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
-                return Err(io::Error::last_os_error());
+            // Only client endpoints cross exec; the parent still
+            // owns them until spawn returns. F_SETFD takes an integer.
+            for client in [Some(fd), power_fd].into_iter().flatten() {
+                if libc::fcntl(client, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
             }
             // Command normally uses execvp, which can run malformed files
             // through /bin/sh. Use execv directly with the launcher's env.

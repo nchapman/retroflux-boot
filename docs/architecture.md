@@ -401,10 +401,36 @@ Active → Preparing(ticket) → Quiescent → Sleeping → Restoring → Active
    Networking recovers independently. A failed restore must offer a safe
    retry or exit instead of silently resuming.
 
-In particular, `Session::sync_activity` and `Session::timeout` currently
-construct `Activity::window(focused, true)`. Compose device inhibition with
-focus, visibility and surface readiness for **both** scheduling and playback;
-a focus event must not restart a sleeping game. Continue to process each edge.
+Handheld composes device inhibition with focus for playback, input, drawing
+and scheduling. The SDL host still pumps window and lifecycle events.
+A focus edge alone cannot undo the inhibition.
+
+#### One-shot lifecycle trial v1
+
+The [muted trial](baseos.md#simulate-power-without-sleeping) uses a second
+private Unix stream (`RETROFLUX_POWER_FD`), independent of polling and level
+writes. It grants **no hardware authority**. See the [alternating transcript](../session/tests/fixtures/power-trial-v1.jsonl)
+(client first). Each JSON object has `v:1`, a string `op` and one LF; maximum
+256 bytes including LF. Lockstep, no pipelining. Exactly one ticket, `id:1`,
+per stream. No retries or automatic second sleep.
+
+1. Client `hello` → supervisor `arm` with `reason` and `seconds`. The client
+   worker times the requested interval, restarting on interaction only for
+   idle. Supervisor rejects an early `due`. Hello has 3 seconds; due has the
+   delay plus 3 seconds, or 70 seconds total for idle. The client abandons
+   continuous idle deferral at 69 seconds. A held control or input racing an
+   idle request vetoes preparation.
+2. On `due`, hold gets `close` (orderly frontend exit, not poweroff).
+   Tap/idle get `prepare` with `timeout_ms:3000`. Client reserves 500 ms for
+   transport. A busy transition, pending library write, level operation or
+   unverified theme audio returns `busy`; a worker/save error or missing
+   completion returns `failed`. Only `prepared` permits a mock sleep.
+3. The supervisor sends `cancel` on denial or timeout, or `wake` after one
+   silent second on success. Invalid replies and disconnects never count as
+   a wake. Loss during negotiation fails the trial via frontend teardown.
+   Restore waits up to 5 seconds for a drawable display and neutral controls
+   before exiting with an error. No hardware is
+   suspended, so real surface, input and audio recovery remain separate gates.
 
 Normal shutdown is different: ask the host to close via the existing game
 teardown path, report failures and return through the launcher. Neither

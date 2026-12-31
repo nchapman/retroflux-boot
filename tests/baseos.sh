@@ -66,6 +66,11 @@ if [ "$1" = restore-panel ]; then
 fi
 [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
 read -r request <"$HOME/request"
+if [ -e "$HOME/power" ]; then
+    [ "$request" = library ] && [ "$RETROFLUX_TRIAL_POWER" = idle:5 ] || exit 1
+else
+    [ -z "${RETROFLUX_TRIAL_POWER+x}" ] || exit 1
+fi
 case "$request" in
     listen) speaker=1; scale=1.0 ;;
     speaker) speaker=1; scale=0.25; gain=6 ;;
@@ -143,6 +148,18 @@ baseos_tests() {
 	before 'lineout volume 0' 'session library'
 	before 'session library' 'lineout volume 31'
 	[[ ! -e $fixture/record/lowered ]] || fail 'gain not restored'
+
+	baseos_fixture 'opt-in idle simulation'
+	echo library >"$ram/request"
+	echo idle:5 >"$ram/power"
+	boot || fail 'idle simulation not passed to supervisor'
+	called 'session library'
+
+	baseos_fixture 'no lifecycle simulation with sound'
+	echo listen >"$ram/request"
+	echo hold:1 >"$ram/power"
+	if boot; then fail 'simulation allowed in listen mode'; fi
+	[[ ! -e "$fixture/record/lowered" ]] || fail 'changed gain before refusing simulation'
 
 	baseos_fixture 'listening session starts at zero and restores after a crash'
 	echo listen >"$ram/request"

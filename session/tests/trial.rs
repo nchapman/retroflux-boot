@@ -73,7 +73,7 @@ fn unverified_or_probe_launches_cannot_inherit_device_labels() {
     let trial = Trial::new("identity");
     trial.install(
         r#"#!/bin/sh
-test -z "${RETROFLUX_SESSION_MODEL+x}" && test -z "${RETROFLUX_SESSION_FIRMWARE+x}"
+test -z "${RETROFLUX_POWER_FD+x}" && test -z "${RETROFLUX_SESSION_MODEL+x}" && test -z "${RETROFLUX_SESSION_FIRMWARE+x}"
 "#,
     );
     for mode in ["probe", "library"] {
@@ -83,11 +83,29 @@ test -z "${RETROFLUX_SESSION_MODEL+x}" && test -z "${RETROFLUX_SESSION_FIRMWARE+
         let output = trial
             .session()
             .arg(mode)
+            .env("RETROFLUX_POWER_FD", "1")
             .env("RETROFLUX_SESSION_MODEL", "stale")
             .env("RETROFLUX_SESSION_FIRMWARE", "stale")
             .output()
             .unwrap();
         assert!(output.status.success(), "{mode}: {output:?}");
+    }
+}
+
+#[test]
+fn power_requires_a_verified_muted_library_lease_before_launch() {
+    let trial = Trial::new("power");
+    trial.install("#!/bin/sh\necho launched\n");
+    for (mode, grant) in [("probe", "1"), ("library", "0"), ("listen", "1")] {
+        let output = trial
+            .session()
+            .arg(mode)
+            .env("RETROFLUX_TRIAL_VOLUME", grant)
+            .env("RETROFLUX_TRIAL_POWER", "tap:1")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(125));
+        assert!(output.stdout.is_empty());
     }
 }
 

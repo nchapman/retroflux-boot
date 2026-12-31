@@ -147,6 +147,47 @@ stage; don't deploy a partial tree or reuse its path.
   remains, PCM closed and mixer restored before clearing trial artifacts or
   arming another request. Init returns to the missing-frontend splash.
 
+### Simulate power without sleeping
+
+Only in the **muted library** trial, optionally put one newline-terminated
+request in `/tmp/retroflux-trial/power` before arming. Choose `tap:N`,
+`idle:N` or `hold:N`, with N from 1 to 60 seconds. This is a disposable
+test trigger, not a button listener or a saved timeout. Omit the file for
+ordinary operation. The 90-second watchdog still applies.
+
+- Tap and idle exercise [one checkpoint and mock wake](architecture.md#power-is-a-negotiated-transition).
+  Idle restarts its delay on input. A successful game trial should return
+  to Pause, not advance in the background. Check the log for the outcome.
+- Hold requests an ordinary frontend exit via game teardown. Check status
+  and save artifacts; the supervisor never calls the OS shutdown wrapper.
+- The trial does **not** switch off the LCD, write a kernel sleep state,
+  change a PMIC setting or exercise a real Power press. Don't infer battery
+  drain or hardware recovery from this test.
+
+On the V, a temporary scripted build launched muted Pulse on native Vulkan.
+Both `tap:5` and `idle:4` returned to Pause with the PCM closed. Explicit
+resume reopened the PCM and advanced 96 more frames in 1.62 s each, with
+no logged underruns or xruns. A separate `hold:5` during play exited 0
+with a one-byte SRAM file and 141-byte auto state in RAM. These runs used
+scripted navigation, not physical inputs or audible playback. An ordinary
+build also exited 0 from the library on a simulated hold. Mixer, backlight
+and TF1 block write counters were unchanged after cleanup.
+
+The kernel advertised `freeze mem`. In one live library snapshot Handheld
+had the controller open, but no process was observed with the separate
+`axp2202-pek` event node open. The kernel suspend counters showed zero
+successes and failures. A snapshot cannot rule out a kernel handler,
+short-lived consumers or a firmware action.
+
+In BaseOS 1.7.2, `rootfs/src/charger-wait.c` handles KEY_POWER for
+[charger startup](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/docs/11-charger-only-boot.md),
+not normal runtime. The [shutdown wrappers and forced hold](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/docs/05-runtime-power-network.md)
+don't establish exclusive tap handling or low-battery protection. No runtime
+userspace owner for either was evident in the inspected rootfs. Verify those
+independently before enabling sleep. First attended input check: observe
+press/release events from the power-key device and check other consumers
+and suspend counters; no grab, hold, suspend write or safety changes.
+
 ### Battery status
 
 The [trial supervisor](architecture.md#read-only-battery-trial) now supplies
