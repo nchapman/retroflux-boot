@@ -67,7 +67,8 @@ fi
 [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
 read -r request <"$HOME/request"
 if [ -e "$HOME/power" ]; then
-    [ "$request" = library ] && [ "$RETROFLUX_TRIAL_POWER" = idle:5 ] || exit 1
+    read -r expected <"$HOME/power"
+    [ "$request" = library ] && [ "$RETROFLUX_TRIAL_POWER" = "$expected" ] || exit 1
 else
     [ -z "${RETROFLUX_TRIAL_POWER+x}" ] || exit 1
 fi
@@ -154,6 +155,19 @@ baseos_tests() {
 	echo idle:5 >"$ram/power"
 	boot || fail 'idle simulation not passed to supervisor'
 	called 'session library'
+
+	baseos_fixture 'opt-in button trial'
+	echo library >"$ram/request"
+	echo button >"$ram/power"
+	boot || fail 'button trial not passed to supervisor'
+	called 'session library'
+	absent poweroff
+
+	baseos_fixture 'no button trial with sound'
+	echo listen >"$ram/request"
+	echo button >"$ram/power"
+	if boot; then fail 'button trial allowed in listen mode'; fi
+	[[ ! -e "$fixture/record/lowered" ]] || fail 'changed gain before refusing button trial'
 
 	baseos_fixture 'no lifecycle simulation with sound'
 	echo listen >"$ram/request"

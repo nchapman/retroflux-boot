@@ -115,7 +115,7 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     };
     let (server, client) = UnixStream::pair()?;
     let fd = client.as_raw_fd();
-    let panel = !probe && env::var("RETROFLUX_TRIAL_PANEL").as_deref() == Ok("1");
+    let mut panel = !probe && env::var("RETROFLUX_TRIAL_PANEL").as_deref() == Ok("1");
     let identity = if probe {
         None
     } else {
@@ -128,6 +128,13 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
             ));
         }
         let trial = power::Trial::parse(&value)?;
+        if trial.physical() {
+            if !panel {
+                return Err(io::Error::other("button trial requires the panel lease"));
+            }
+            // The button worker has exclusive use of the display lease.
+            panel = false;
+        }
         let (server, client) = UnixStream::pair()?;
         Some((trial, server, client))
     } else {
@@ -187,10 +194,10 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     if let Some((trial, server, client)) = power {
         drop(client);
         if let Err(error) = std::thread::Builder::new()
-            .name("simulated-power".into())
+            .name("trial-power".into())
             .spawn(move || trial.serve(server))
         {
-            eprintln!("session: power simulation unavailable: {error}");
+            eprintln!("session: power trial unavailable: {error}");
         }
     }
     let speaker = lease.as_ref().map(|lease| lease.controller(child.id()));

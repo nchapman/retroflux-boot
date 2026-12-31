@@ -432,6 +432,23 @@ per stream. No retries or automatic second sleep.
    before exiting with an error. No hardware is
    suspended, so real surface, input and audio recovery remain separate gates.
 
+The [physical button variant](../session/tests/fixtures/power-button-v1.jsonl)
+uses the same framing but negotiates `hello` → `watch` → `listening`.
+Only the verified, muted supervisor reads the power key and controls the
+LCD; the client cannot request either. After 65 seconds without input
+`done` disarms the trial. A short tap triggers the [blackout lease](baseos.md#try-one-physical-power-cycle-without-suspending)
+and `doze`. The client pauses and checkpoints, retaining quiet audio.
+Only `quiet` and at least five seconds since the tap allow `prepare` to
+release audio and checkpoint again. Neither stage suspends the OS.
+
+An early second tap relights immediately and skips any unstarted second
+stage. Only `quiet` or, once requested, `prepared` permits a user `wake`.
+A busy or failed reply or ten seconds since the first tap yields `cancel`
+instead. Lost peers abort. The client budgets eight seconds for the warm
+barrier and one for the second; a late result cannot override cancellation.
+The independent launcher can recover a leased blackout after supervisor
+death just as it can recover a brightness adjustment.
+
 Normal shutdown is different: ask the host to close via the existing game
 teardown path, report failures and return through the launcher. Neither
 hardware cutoffs nor forced termination promise a final save. Never defeat

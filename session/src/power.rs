@@ -1,4 +1,6 @@
-//! One simulated transition. No power input, hardware action or exit authority.
+//! One bounded lifecycle trial. Never request kernel sleep or OS shutdown.
+mod button;
+mod key;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -22,6 +24,12 @@ struct Message {
 
 impl Trial {
     pub fn parse(value: &OsStr) -> io::Result<Self> {
+        if value == "button" {
+            return Ok(Self {
+                reason: "button",
+                seconds: 0,
+            });
+        }
         let invalid = || io::Error::new(ErrorKind::InvalidInput, "invalid RETROFLUX_TRIAL_POWER");
         let (reason, delay) = value
             .to_str()
@@ -38,7 +46,17 @@ impl Trial {
         Ok(Self { reason, seconds })
     }
 
+    pub fn physical(&self) -> bool {
+        self.reason == "button"
+    }
+
     pub fn serve(self, mut stream: UnixStream) {
+        if self.physical() {
+            if let Err(error) = button::serve(&mut stream) {
+                eprintln!("session: button trial aborted: {error}");
+            }
+            return;
+        }
         let result = self.exchange(
             &mut stream,
             Duration::from_secs(self.seconds),
@@ -142,14 +160,20 @@ fn receive(stream: &mut UnixStream, deadline: Instant) -> io::Result<Message> {
             if Instant::now() >= deadline {
                 return Err(ErrorKind::TimedOut.into());
             }
-            if lf + 1 != used || !bytes.trim_ascii_start().starts_with(b"{") {
-                break;
-            }
-            let msg: Message = serde_json::from_slice(bytes)?;
-            if msg.v == 1 {
-                return Ok(msg);
+            if lf + 1 == used {
+                return parse(bytes);
             }
             break;
+        }
+    }
+    Err(ErrorKind::InvalidData.into())
+}
+
+fn parse(bytes: &[u8]) -> io::Result<Message> {
+    if bytes.trim_ascii_start().starts_with(b"{") {
+        let msg: Message = serde_json::from_slice(bytes)?;
+        if msg.v == 1 {
+            return Ok(msg);
         }
     }
     Err(ErrorKind::InvalidData.into())
@@ -170,10 +194,12 @@ mod tests {
 
     #[test]
     fn strict_selection() {
-        for value in ["tap:1", "hold:60", "idle:5"] {
+        for value in ["tap:1", "hold:60", "idle:5", "button"] {
             assert!(Trial::parse(value.as_ref()).is_ok());
         }
-        for value in ["", "tap", "off:2", "tap:0", "tap:61", "idle:+2", "hold:1:2"] {
+        for value in [
+            "", "tap", "off:2", "tap:0", "tap:61", "idle:+2", "hold:1:2", "button:1",
+        ] {
             assert!(Trial::parse(value.as_ref()).is_err());
         }
     }

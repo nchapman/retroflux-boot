@@ -1,40 +1,59 @@
 use super::*;
 use std::cell::Cell;
+use std::rc::Rc;
 
-#[derive(Clone)]
 struct Fake {
-    value: std::rc::Rc<Cell<u8>>,
+    value: Cell<u8>,
+    fail_write: Cell<bool>,
+    fail_read: Cell<bool>,
+    fail_readback: Cell<bool>,
+    lease: std::path::PathBuf,
     ignore: Cell<bool>,
     writes: Cell<u8>,
 }
 
-impl Display for Fake {
+impl Display for Rc<Fake> {
     fn read(&self) -> io::Result<u8> {
+        if self.fail_read.replace(false) {
+            return Err(io::Error::other("read failed"));
+        }
         Ok(self.value.get())
     }
     fn write(&self, value: u8) -> io::Result<()> {
-        assert!((10..=50).contains(&value));
+        if value == 0 {
+            assert_eq!(fs::read(&self.lease).unwrap(), [50, 0]);
+        } else {
+            assert!(on_scale(value));
+        }
         self.writes.set(self.writes.get() + 1);
         if !self.ignore.get() {
             self.value.set(value);
+        }
+        self.fail_read.set(self.fail_readback.replace(false));
+        if self.fail_write.replace(false) {
+            return Err(io::Error::other("write failed after applying"));
         }
         Ok(())
     }
 }
 
-fn trial(test: impl FnOnce(&Fake, &Path)) {
+fn trial(test: impl FnOnce(&Rc<Fake>, &Path)) {
     let dir = std::env::temp_dir().join(format!(
         "panel-{}-{:?}",
         std::process::id(),
         std::thread::current().id()
     ));
     fs::create_dir(&dir).unwrap();
-    let lcd = Fake {
-        value: Cell::new(50).into(),
+    let lcd = Rc::new(Fake {
+        value: Cell::new(50),
+        lease: dir.join("lease"),
+        fail_write: Cell::new(false),
+        fail_read: Cell::new(false),
+        fail_readback: Cell::new(false),
         ignore: Cell::new(false),
         writes: Cell::new(0),
-    };
-    test(&lcd, &dir.join("lease"));
+    });
+    test(&lcd, &lcd.lease);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -115,5 +134,108 @@ fn successful_ioctl_without_readback_is_not_success() {
         lcd.ignore.set(false);
         release(lcd, lease).unwrap();
         assert_eq!(lcd.value.get(), 50);
+    });
+}
+
+#[test]
+fn interrupted_blackout_recovers_only_the_exact_transition() {
+    trial(|lcd, lease| {
+        for state in [50, 0] {
+            fs::write(lease, [50, 0]).unwrap();
+            lcd.value.set(state);
+            release(lcd, lease).unwrap();
+            assert_eq!(lcd.value.get(), 50);
+            assert!(!lease.exists());
+        }
+        lcd.value.set(0);
+        for invalid in [[0, 0], [0, 50], [46, 0], [50, 1]] {
+            fs::write(lease, invalid).unwrap();
+            assert!(release(lcd, lease).is_err());
+        }
+        assert_eq!(lcd.writes.get(), 1);
+    });
+}
+
+#[test]
+fn blackout_requires_unleased_verified_start() {
+    trial(|lcd, lease| {
+        assert!(lcd.set(0).is_err());
+        lcd.fail_read.set(true);
+        assert!(blackout(lcd.clone(), lease).is_err());
+        for value in [0, 46, 51] {
+            lcd.value.set(value);
+            assert!(blackout(lcd.clone(), lease).is_err());
+        }
+        assert!(!lease.exists());
+        lcd.value.set(50);
+        fs::write(lease, [50, 46]).unwrap();
+        assert!(blackout(lcd.clone(), lease).is_err());
+        assert_eq!(fs::read(lease).unwrap(), [50, 46]);
+        assert_eq!(lcd.writes.get(), 0);
+    });
+}
+
+#[test]
+fn blackout_restores_on_drop_and_retries_failed_restore() {
+    trial(|lcd, lease| {
+        let mut guard = blackout(lcd.clone(), lease).unwrap();
+        assert_eq!(lcd.value.get(), 0);
+        lcd.ignore.set(true);
+        assert!(guard.restore().is_err());
+        assert!(lease.exists());
+        lcd.ignore.set(false);
+        drop(guard);
+        assert_eq!(lcd.value.get(), 50);
+        assert!(!lease.exists());
+        let mut guard = blackout(lcd.clone(), lease).unwrap();
+        guard.restore().unwrap();
+        guard.restore().unwrap();
+        assert_eq!(lcd.value.get(), 50);
+        assert!(!lease.exists());
+    });
+}
+
+#[test]
+fn ambiguous_blank_is_recovered_before_returning_error() {
+    trial(|lcd, lease| {
+        lcd.fail_write.set(true);
+        assert!(blackout(lcd.clone(), lease).is_err());
+        assert_eq!(lcd.value.get(), 50);
+        assert!(!lease.exists());
+        lcd.fail_readback.set(true);
+        assert!(blackout(lcd.clone(), lease).is_err());
+        assert_eq!(lcd.value.get(), 50);
+        assert_eq!(lcd.writes.get(), 4);
+        assert!(!lease.exists());
+        lcd.ignore.set(true);
+        assert!(blackout(lcd.clone(), lease).is_err());
+        assert!(!lease.exists());
+    });
+}
+
+#[test]
+fn blackout_does_not_raise_an_external_level() {
+    trial(|lcd, lease| {
+        let mut guard = blackout(lcd.clone(), lease).unwrap();
+        lcd.value.set(46);
+        assert!(guard.restore().is_err());
+        drop(guard);
+        assert!(release(lcd, lease).is_err());
+        assert_eq!(lcd.value.get(), 46);
+        assert_eq!(fs::read(lease).unwrap(), [50, 0]);
+        assert_eq!(lcd.writes.get(), 1);
+    });
+}
+
+#[test]
+fn failed_drop_leaves_recovery_to_the_shell() {
+    trial(|lcd, lease| {
+        let guard = blackout(lcd.clone(), lease).unwrap();
+        lcd.fail_read.set(true);
+        drop(guard);
+        assert_eq!(lcd.value.get(), 0);
+        release(lcd, lease).unwrap();
+        assert_eq!(lcd.value.get(), 50);
+        assert!(!lease.exists());
     });
 }

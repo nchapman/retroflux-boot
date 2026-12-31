@@ -160,7 +160,7 @@ ordinary operation. The 90-second watchdog still applies.
   to Pause, not advance in the background. Check the log for the outcome.
 - Hold requests an ordinary frontend exit via game teardown. Check status
   and save artifacts; the supervisor never calls the OS shutdown wrapper.
-- The trial does **not** switch off the LCD, write a kernel sleep state,
+- These simulated requests do **not** switch off the LCD, write a kernel sleep state,
   change a PMIC setting or exercise a real Power press. Don't infer battery
   drain or hardware recovery from this test.
 
@@ -184,9 +184,46 @@ In BaseOS 1.7.2, `rootfs/src/charger-wait.c` handles KEY_POWER for
 not normal runtime. The [shutdown wrappers and forced hold](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/docs/05-runtime-power-network.md)
 don't establish exclusive tap handling or low-battery protection. No runtime
 userspace owner for either was evident in the inspected rootfs. Verify those
-independently before enabling sleep. First attended input check: observe
-press/release events from the power-key device and check other consumers
-and suspend counters; no grab, hold, suspend write or safety changes.
+independently before enabling sleep. In a passive attended check, a short
+Power tap produced one KEY_POWER down/up pair about 130 ms apart. No
+visible change, reboot or kernel suspend was observed.
+
+### Try one physical Power cycle without suspending
+
+In the **muted library only**, use `button` instead of a simulated request
+in the same RAM file. This reserves the backlight for the supervisor and
+disables UI brightness adjustments. Start at native 50 with HDMI disconnected
+and no other controller of the LCD or power key. Keep USB connected and
+watch the log. Don't hold Power or use personal saves.
+
+- After `watching for one short Power tap`, tap and release within 600 ms.
+  The passive reader disarms after 65 seconds without a tap. On a tap,
+  the supervisor leases native zero and requests pause and a save.
+- Tap again within five seconds to test quick wake. For the second-stage
+  check use a fresh run and tap again after about six seconds instead.
+  The supervisor can relight before a save finishes, but only a successful
+  checkpoint and released controls permit returning to play. A game that
+  was already paused should stay paused.
+- No second tap? The trial attempts to relight at ten seconds and cancels
+  without resuming play. Verify the LCD, lease cleanup, logs and suspend
+  counters. This tests **backlight only**, not standby current, kernel
+  suspend, firmware wake or emergency shutdown.
+
+Three muted Pulse runs on the V used temporary builds with scripted
+navigation and supervisor timers **instead of physical taps**. No system
+input was injected. Backlight zero was confirmed by ioctl in under 1 ms,
+and the first checkpoint completed in 11–16 ms. These are software timings,
+not measured button-to-black or visible wake latency.
+
+| Scripted second tap | Observed result |
+| --- | --- |
+| 0.8 s | Same running PCM, no reopen. Pulse resumed at 59.9 fps. |
+| 6.5 s | PCM closed and second checkpoint acknowledged at 5.15 s. Reopening took about 423 ms; Pulse resumed at 59.2 fps. |
+| None | Display driver reported backlight zero with PCM closed. Restored at 10.01 s to Pause, still paused two seconds later. |
+
+All three exited 0 with SRAM and auto state in RAM, startup backlight and
+mixer restored, and unchanged TF1 writes and kernel suspend counters.
+These runs don't verify a human button cycle or audible output.
 
 ### Battery status
 
@@ -333,7 +370,7 @@ mixer and LCD. TF1 write counters didn't change.
 In either interactive trial, tap **Volume −/+** to step the speaker level. Hold **Menu** and tap **Volume −/+** for brightness. Both
 orders of overlapping presses count as a chord. Menu alone acts on release.
 Wait for readback between steps. Only `listen` supports in-game and paused
-volume changes. Brightness stays library-only. There is no extra key reader, input grab or change to Power.
+volume changes. Brightness stays library-only. Only the separate [button trial](#try-one-physical-power-cycle-without-suspending) opens an extra key reader; it never grabs input.
 
 The V's live device tree labels Menu, Volume − and Volume + as Linux codes
 312, 114 and 115. The controller advertises 304–316, 354, 1, 114 and 115 in

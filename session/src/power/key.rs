@@ -1,0 +1,218 @@
+//! Passive evdev reader for the RG40XX V BaseOS button trial.
+use std::{
+    fs::{self, File},
+    io::{self, ErrorKind, Read},
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    path::Path,
+    time::Duration,
+};
+
+const NAME: &str = "axp2202-pek";
+const EV_SYN: u16 = 0;
+const SYN_DROPPED: u16 = 3;
+const EV_KEY: u16 = 1;
+const KEY_POWER: u16 = 116;
+const MAX_TAP: Duration = Duration::from_millis(600);
+
+pub(super) fn open() -> io::Result<File> {
+    crate::verify_trial_device()?;
+    let mut node = None;
+    for entry in fs::read_dir("/sys/class/input")? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !name
+            .to_str()
+            .and_then(|s| s.strip_prefix("event"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            continue;
+        }
+        let device = fs::read_to_string(entry.path().join("device/name"))?;
+        if device.strip_suffix('\n') == Some(NAME) && node.replace(name).is_some() {
+            return Err(io::Error::other("ambiguous power key"));
+        }
+    }
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(Path::new("/dev/input").join(node.ok_or(ErrorKind::NotFound)?))?;
+    let fd = file.as_raw_fd();
+    let mut name = [0u8; 128];
+    let get_name = libc::_IOR::<[u8; 128]>(b'E' as u32, 0x06);
+    // SAFETY: EVIOCGNAME writes at most the encoded buffer size on this live fd.
+    let n = unsafe { libc::ioctl(fd, get_name, name.as_mut_ptr()) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if n as usize != NAME.len() + 1
+        || &name[..NAME.len()] != NAME.as_bytes()
+        || name[NAME.len()] != 0
+    {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    // As in BaseOS charger-wait.c, select event time on this reader only.
+    let set_clock = libc::_IOW::<libc::c_int>(b'E' as u32, 0xa0);
+    // SAFETY: EVIOCSCLOCKID copies one int synchronously from the supplied pointer.
+    if unsafe { libc::ioctl(fd, set_clock, &libc::CLOCK_MONOTONIC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+fn now() -> io::Result<Duration> {
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes one timespec and retains no pointer.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+}
+
+#[derive(Default)]
+pub(super) struct Taps {
+    pressed: Option<Duration>,
+}
+
+impl Taps {
+    // Stop at the first tap, leaving any second tap readable for the next poll.
+    pub(super) fn read(&mut self, mut file: &File) -> io::Result<bool> {
+        let mut bytes = [0; size_of::<libc::input_event>()];
+        for _ in 0..16 {
+            match file.read(&mut bytes) {
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+                Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+                Ok(n) if n != bytes.len() => return Err(ErrorKind::InvalidData.into()),
+                Ok(_) => (),
+            }
+            // SAFETY: one complete native input_event; all fields are integers.
+            let event = unsafe { bytes.as_ptr().cast::<libc::input_event>().read_unaligned() };
+            if (event.type_, event.code) == (EV_SYN, SYN_DROPPED) {
+                return Err(io::Error::other("power input dropped"));
+            }
+            if (event.type_, event.code) != (EV_KEY, KEY_POWER) {
+                continue;
+            }
+            let t = event.time;
+            if t.tv_sec < 0 || !(0..1_000_000).contains(&t.tv_usec) {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            let at = Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+            match event.value {
+                1 => {
+                    self.pressed.get_or_insert(at);
+                }
+                2 => (),
+                0 => {
+                    let Some(start) = self.pressed.take() else {
+                        continue;
+                    };
+                    let held = at.checked_sub(start).ok_or(ErrorKind::InvalidData)?;
+                    let queued = now()?.checked_sub(at).ok_or(ErrorKind::InvalidData)?;
+                    if held <= MAX_TAP && queued <= MAX_TAP {
+                        return Ok(true);
+                    }
+                }
+                _ => return Err(ErrorKind::InvalidData.into()),
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::Write,
+        os::{fd::OwnedFd, unix::net::UnixStream},
+    };
+
+    fn stream() -> (File, UnixStream) {
+        let (reader, writer) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        (File::from(OwnedFd::from(reader)), writer)
+    }
+
+    fn send(mut peer: &UnixStream, at: Duration, kind: u16, code: u16, value: i32) {
+        peer.write_all(&(at.as_secs() as libc::time_t).to_ne_bytes())
+            .unwrap();
+        peer.write_all(&(at.subsec_micros() as libc::suseconds_t).to_ne_bytes())
+            .unwrap();
+        peer.write_all(&kind.to_ne_bytes()).unwrap();
+        peer.write_all(&code.to_ne_bytes()).unwrap();
+        peer.write_all(&value.to_ne_bytes()).unwrap();
+    }
+
+    #[test]
+    fn matching_edges_survive_poll_boundaries_and_leave_second_tap_queued() {
+        let (file, peer) = stream();
+        let mut taps = Taps::default();
+        let end = now().unwrap();
+        let first = end - Duration::from_millis(200);
+        send(&peer, first - MAX_TAP, EV_KEY, KEY_POWER, 1);
+        send(&peer, first, EV_KEY, 115, 0);
+        assert!(!taps.read(&file).unwrap());
+        send(&peer, first, EV_KEY, KEY_POWER, 0);
+        send(&peer, first, EV_KEY, KEY_POWER, 0);
+        send(
+            &peer,
+            end - Duration::from_millis(130),
+            EV_KEY,
+            KEY_POWER,
+            1,
+        );
+        send(&peer, end, EV_KEY, KEY_POWER, 0);
+        assert!(taps.read(&file).unwrap());
+        assert!(taps.read(&file).unwrap());
+        assert!(!taps.read(&file).unwrap());
+    }
+
+    #[test]
+    fn stale_taps_orphans_and_repeated_hold_do_not_trigger() {
+        let (file, peer) = stream();
+        let end = now().unwrap();
+        for (ago, value) in [
+            (2100, 1),
+            (2000, 0),
+            (700, 0),
+            (601, 1),
+            (90, 2),
+            (80, 1),
+            (0, 0),
+        ] {
+            send(
+                &peer,
+                end - Duration::from_millis(ago),
+                EV_KEY,
+                KEY_POWER,
+                value,
+            );
+        }
+        assert!(!Taps::default().read(&file).unwrap());
+    }
+
+    #[test]
+    fn dropped_invalid_short_or_detached_stream_aborts() {
+        for (kind, code, value) in [(EV_SYN, SYN_DROPPED, 0), (EV_KEY, KEY_POWER, 3)] {
+            let (file, peer) = stream();
+            send(&peer, now().unwrap(), kind, code, value);
+            assert!(Taps::default().read(&file).is_err());
+        }
+        let (file, mut peer) = stream();
+        peer.write_all(&[1]).unwrap();
+        assert_eq!(
+            Taps::default().read(&file).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        drop(peer);
+        assert_eq!(
+            Taps::default().read(&file).unwrap_err().kind(),
+            ErrorKind::UnexpectedEof
+        );
+    }
+}

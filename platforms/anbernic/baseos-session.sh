@@ -19,7 +19,7 @@ library | listen | probe | speaker) ;;
 *) exit 1 ;;
 esac
 
-# A separate, disposable simulation request. Never combine with sound.
+# A separate, disposable lifecycle request. Never combine with sound.
 if [ -e "$ram/power" ]; then
 	[ "$mode" = library ] || exit 1
 	read -r RETROFLUX_TRIAL_POWER <"$ram/power" || exit 1

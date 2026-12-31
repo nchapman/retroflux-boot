@@ -5,16 +5,17 @@ use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-// Dim only, never blank or exceed the firmware's startup brightness.
+// UI adjustments only dim, never blank or exceed startup brightness.
 const FLOOR: u8 = 10;
 const START: u8 = 50;
 const STEP: u8 = 4;
 const MAX: u8 = (START - FLOOR) / STEP;
+const BLACKOUT: [u8; 2] = [START, 0];
+const LEASE: &str = "/tmp/retroflux-trial/panel-lease";
 
 fn on_scale(value: u8) -> bool {
     (FLOOR..=START).contains(&value) && (value - FLOOR).is_multiple_of(STEP)
 }
-const LEASE: &str = "/tmp/retroflux-trial/panel-lease";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Brightness {
@@ -145,21 +146,74 @@ fn publish(lease: &Path, levels: [u8; 2]) -> io::Result<()> {
     fs::rename(pending, lease)
 }
 
+/// Only for the physical-button trial, with the UI brightness worker disabled.
+pub fn blank() -> io::Result<Blackout<'static>> {
+    blackout(Lcd::open()?, Path::new(LEASE))
+}
+
+#[must_use = "dropping the guard restores the backlight"]
+pub struct Blackout<'a> {
+    display: Box<dyn Display>,
+    lease: Option<&'a Path>,
+}
+
+fn blackout(display: impl Display + 'static, lease: &Path) -> io::Result<Blackout<'_>> {
+    if display.read()? != START {
+        return Err(io::Error::other("LCD not at startup brightness"));
+    }
+    File::create_new(lease)?.write_all(&BLACKOUT)?;
+    // Arm Drop before the ioctl: even a failed write may have blanked the LCD.
+    let guard = Blackout {
+        display: Box::new(display),
+        lease: Some(lease),
+    };
+    guard.display.write(0)?;
+    if guard.display.read()? != 0 {
+        return Err(io::Error::other("LCD did not confirm blackout"));
+    }
+    Ok(guard)
+}
+
+impl Blackout<'_> {
+    pub fn restore(&mut self) -> io::Result<()> {
+        if let Some(lease) = self.lease {
+            if fs::read(lease)? != BLACKOUT {
+                return Err(io::Error::other("LCD blackout lease changed"));
+            }
+            restore_levels(self.display.as_ref(), lease, &BLACKOUT)?;
+            self.lease = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Blackout<'_> {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
 pub fn restore() -> io::Result<()> {
     release(&Lcd::open()?, Path::new(LEASE))
 }
 
 fn release(display: &impl Display, lease: &Path) -> io::Result<()> {
-    let bytes = fs::read(lease)?;
-    let [before, after] = bytes.as_slice() else {
+    let levels = fs::read(lease)?;
+    let [before, after] = levels.as_slice() else {
         return Err(io::ErrorKind::InvalidData.into());
     };
-    if before.abs_diff(*after) > STEP || !bytes.iter().copied().all(on_scale) {
+    if levels != BLACKOUT
+        && (before.abs_diff(*after) > STEP || !levels.iter().copied().all(on_scale))
+    {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    restore_levels(display, lease, &levels)
+}
+
+fn restore_levels(display: &dyn Display, lease: &Path, levels: &[u8]) -> io::Result<()> {
     let current = display.read()?;
     if current != START {
-        if !bytes.contains(&current) {
+        if !levels.contains(&current) {
             return Err(io::Error::other(
                 "LCD level no longer belongs to this trial",
             ));
