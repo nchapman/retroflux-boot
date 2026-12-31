@@ -246,6 +246,21 @@ lost peer ends the exchange, not the frontend. There are no notifications or
 power authority. Do not extend this polling path to handle time-sensitive
 events; those still require the negotiated session above.
 
+### Device information
+
+The supervisor supplies two static display labels at exec:
+`RETROFLUX_SESSION_MODEL` and `RETROFLUX_SESSION_FIRMWARE`. Only a
+[verified library session](../session/src/main.rs) gets them. Probes and
+unverified launches strip both variables, including inherited values.
+Handheld requires a valid session descriptor and both labels (1–48 bytes
+of printable ASCII each, not just spaces). They don't select a backend
+or grant any operation. Missing labels leave existing controls alone.
+
+[Device information](baseos.md#device-information) reuses the cached battery
+reading; the library renderer comes from the host after selection or
+restoration, not from the supervisor's preference. No new stream request
+or polling interval is needed.
+
 ### Brightness trial
 
 Only the interactive BaseOS trial grants `RETROFLUX_SESSION_BRIGHTNESS=1`.

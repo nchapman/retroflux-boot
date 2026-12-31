@@ -226,6 +226,23 @@ The separate uninstrumented muted probe passed pause, preview and load
 at 58.4 fps with one stall and no underruns. TF1 write counters were
 unchanged. Audible response, physical keys and headphones remain untested.
 
+### Device information
+
+In **Start → L → Device**, the two adjustable levels come first. The next
+four rows show battery percentage and charging state, model, firmware and
+the active library renderer. These [session facts](architecture.md#device-information)
+don't grant control. A game can use a different renderer.
+
+On the V, a temporary build sent SDL joystick events to open this tab,
+wrap up to the last row and try A, X and Right. Framebuffer captures showed
+all six rows at once, with no adjustment arrows on the information rows.
+The screen showed **100% · Not charging**, **Anbernic RG40XX V**,
+**BaseOS 1.7.2** and **Vulkan**. For a second launch the test build simulated
+Vulkan startup failure. Handheld opened the real Mali GLES driver and the
+last row changed to **OpenGL ES** despite the Vulkan preference. Both
+launches exited normally with no extra level requests and restored the
+mixer and LCD. TF1 write counters didn't change.
+
 ### Library shortcuts
 
 In the supervised `library` trial, tap **Volume −/+** to step the muted

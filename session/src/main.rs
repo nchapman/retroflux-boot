@@ -42,7 +42,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn verify_trial_device() -> io::Result<()> {
+fn verify_trial_device() -> io::Result<(&'static str, &'static str)> {
     let release = std::fs::read_to_string("/etc/baseos-release")?;
     if !cfg!(target_arch = "aarch64")
         || ![
@@ -56,7 +56,7 @@ fn verify_trial_device() -> io::Result<()> {
     {
         return Err(io::ErrorKind::Unsupported.into());
     }
-    Ok(())
+    Ok(("Anbernic RG40XX V", "BaseOS 1.7.2"))
 }
 
 fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
@@ -89,12 +89,24 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     let fd = client.as_raw_fd();
     let panel = !probe && env::var("RETROFLUX_TRIAL_PANEL").as_deref() == Ok("1");
     let volume = !probe && env::var("RETROFLUX_TRIAL_VOLUME").as_deref() == Ok("1");
+    let identity = if probe {
+        None
+    } else {
+        verify_trial_device().ok()
+    };
     // SAFETY: still single-threaded; no environment references are live.
     // Our pre_exec calls execv directly, before Command applies any env edits.
     unsafe {
         env::set_var("RETROFLUX_SESSION_FD", fd.to_string());
         env::remove_var("RETROFLUX_TRIAL_PANEL");
         env::remove_var("RETROFLUX_TRIAL_VOLUME");
+        if let Some((model, firmware)) = identity {
+            env::set_var("RETROFLUX_SESSION_MODEL", model);
+            env::set_var("RETROFLUX_SESSION_FIRMWARE", firmware);
+        } else {
+            env::remove_var("RETROFLUX_SESSION_MODEL");
+            env::remove_var("RETROFLUX_SESSION_FIRMWARE");
+        }
         for (enabled, capability) in [
             (panel, "RETROFLUX_SESSION_BRIGHTNESS"),
             (volume, "RETROFLUX_SESSION_SPEAKER_VOLUME"),

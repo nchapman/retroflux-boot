@@ -69,6 +69,29 @@ fn fixed_modes_and_child_status() {
 }
 
 #[test]
+fn unverified_or_probe_launches_cannot_inherit_device_labels() {
+    let trial = Trial::new("identity");
+    trial.install(
+        r#"#!/bin/sh
+test -z "${RETROFLUX_SESSION_MODEL+x}" && test -z "${RETROFLUX_SESSION_FIRMWARE+x}"
+"#,
+    );
+    for mode in ["probe", "library"] {
+        if mode == "library" && cfg!(target_arch = "aarch64") {
+            continue;
+        }
+        let output = trial
+            .session()
+            .arg(mode)
+            .env("RETROFLUX_SESSION_MODEL", "stale")
+            .env("RETROFLUX_SESSION_FIRMWARE", "stale")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{mode}: {output:?}");
+    }
+}
+
+#[test]
 fn private_session_stream_survives_exec_and_is_not_a_standard_stream() {
     let trial = Trial::new("battery");
     trial.install(
