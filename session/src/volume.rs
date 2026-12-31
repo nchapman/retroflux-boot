@@ -1,4 +1,4 @@
-//! A speaker gain trial, not an unmute or output switching API.
+//! Playback policy is fixed at launch. The frontend can only step idle gain.
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -13,13 +13,29 @@ pub struct Volume {
     muted: bool,
 }
 
-impl Volume {
-    pub fn muted(level: u8) -> Self {
-        Self {
+#[derive(Clone, Copy)]
+pub enum Playback {
+    Muted,
+    Speaker,
+}
+
+impl Playback {
+    // The codec marks both 0 and 1 as mute. In the listening trial the
+    // first positive step must reach a non-muted setting.
+    fn gains(self) -> &'static [u8] {
+        match self {
+            Self::Muted => &[0, 1, 2, 3, 4, 5, MAX],
+            Self::Speaker => &[0, 2, 3, 4, 5, MAX],
+        }
+    }
+
+    pub fn reading(self, level: u8) -> Volume {
+        Volume {
             output: "speaker",
             level,
-            max: MAX,
-            muted: true,
+            max: (self.gains().len() - 1) as u8,
+            // This flag describes an independent mute, not zero gain.
+            muted: matches!(self, Self::Muted),
         }
     }
 }
@@ -46,36 +62,43 @@ impl<F: FnMut(Option<u8>) -> Option<Volume>> Lease<F> {
     }
 }
 
-pub fn baseos() -> Option<Lease<impl FnMut(Option<u8>) -> Option<Volume> + Send>> {
+pub fn baseos(
+    playback: Playback,
+) -> Option<Lease<impl FnMut(Option<u8>) -> Option<Volume> + Send>> {
     crate::verify_trial_device().ok()?;
-    Lease::acquire(provider(open()?))
+    Lease::acquire(provider(open(playback)?, playback))
 }
 
-fn provider(mixer: Box<impl Mixer + ?Sized>) -> impl FnMut(Option<u8>) -> Option<Volume> {
+fn provider(
+    mixer: Box<impl Mixer + ?Sized>,
+    playback: Playback,
+) -> impl FnMut(Option<u8>) -> Option<Volume> {
+    let gains = playback.gains();
     // The shell establishes zero before launch. Never adopt an unexpected
     // value or trust a failed write, even if the UI asks for another read.
     let mut expected = Some(0);
     move |target| {
         let current = expected.take()?;
-        if !mixer.muted_and_idle() || mixer.read()? != current {
+        if !mixer.muted_and_idle() || mixer.read()? != gains[current as usize] {
             return None;
         }
         if let Some(next) = target {
-            if next > MAX || next.abs_diff(current) != 1 || !mixer.write(next) {
+            let native = *gains.get(next as usize)?;
+            if next.abs_diff(current) != 1 || !mixer.write(native) {
                 return None;
             }
-            if mixer.read()? != next || !mixer.muted_and_idle() {
+            if mixer.read()? != native || !mixer.muted_and_idle() {
                 return None;
             }
         }
         let level = target.unwrap_or(current);
         expected = Some(level);
-        Some(Volume::muted(level))
+        Some(playback.reading(level))
     }
 }
 
 #[cfg(not(target_arch = "aarch64"))]
-fn open() -> Option<Box<dyn Mixer + Send>> {
+fn open(_: Playback) -> Option<Box<dyn Mixer + Send>> {
     None
 }
 
@@ -84,7 +107,7 @@ use native::open;
 
 #[cfg(target_arch = "aarch64")]
 mod native {
-    use super::{MAX, Mixer};
+    use super::{MAX, Mixer, Playback};
     use alsa::ctl::{Ctl, ElemId, ElemIface, ElemType, ElemValue};
     use alsa::poll::Descriptors;
     use std::{ffi::CStr, fs};
@@ -100,7 +123,7 @@ mod native {
         id
     }
 
-    pub(super) fn open() -> Option<Box<dyn Mixer + Send>> {
+    pub(super) fn open(playback: Playback) -> Option<Box<dyn Mixer + Send>> {
         let ctl = Ctl::open(c"hw:0", true).ok()?;
         if ctl.card_info().ok()?.get_id().ok()? != "audiocodec" {
             return None;
@@ -117,10 +140,22 @@ mod native {
         }
         let gain = id(c"lineout volume");
         // Only the supervisor owns analogue gain; the PCM still owns its
-        // muted routes. The kernel releases the lock on exit, even SIGKILL.
+        // output routes. The kernel releases the lock on exit, even SIGKILL.
         ctl.elem_lock(&gain).ok()?;
         if ctl.convert_to_db(&gain, MAX.into()).ok()?.0 > -3600 {
             return None;
+        }
+        if matches!(playback, Playback::Speaker) {
+            // ALSA control.h SND_CTL_TLV_DB_GAIN_MUTE. Reject a different
+            // codec curve rather than guessing what zero or a step means.
+            for (value, expected) in [-9_999_999, -9_999_999, -4200, -4050, -3900, -3750, -3600]
+                .into_iter()
+                .enumerate()
+            {
+                if ctl.convert_to_db(&gain, value as i64).ok()?.0 != expected {
+                    return None;
+                }
+            }
         }
         Some(Box::new(Codec { ctl, gain }))
     }

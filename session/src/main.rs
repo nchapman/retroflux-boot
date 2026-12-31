@@ -14,26 +14,53 @@ use std::{
     ptr,
 };
 
+fn policy(mode: &str, grant: bool) -> Option<(bool, Option<volume::Playback>, u32)> {
+    match mode {
+        "probe" => Some((true, None, 30)),
+        "library" => Some((false, grant.then_some(volume::Playback::Muted), 90)),
+        "listen" => Some((false, Some(volume::Playback::Speaker), 90)),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_listen_can_enable_speaker_playback_and_it_always_requires_a_lease() {
+    use volume::Playback::{Muted, Speaker};
+    for grant in [false, true] {
+        assert!(matches!(
+            policy("listen", grant),
+            Some((false, Some(Speaker), 90))
+        ));
+        assert!(matches!(policy("probe", grant), Some((true, None, 30))));
+    }
+    assert!(matches!(
+        policy("library", true),
+        Some((false, Some(Muted), 90))
+    ));
+    assert!(matches!(policy("library", false), Some((false, None, 90))));
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (probe, seconds) = match args.as_slice() {
-        [mode] if mode == "restore-panel" => {
-            return match panel::restore() {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("session: cannot restore brightness: {error}");
-                    ExitCode::FAILURE
-                }
-            };
-        }
-        [mode] if mode == "probe" => (true, 30),
-        [mode] if mode == "library" => (false, 90),
-        _ => {
-            eprintln!("usage: retroflux-device-session probe|library|restore-panel");
-            return ExitCode::from(2);
-        }
+    let mode = match args.as_slice() {
+        [mode] => mode.to_str().unwrap_or_default(),
+        _ => "",
     };
-    match supervise(probe, seconds) {
+    if mode == "restore-panel" {
+        return match panel::restore() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("session: cannot restore brightness: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let grant = env::var("RETROFLUX_TRIAL_VOLUME").as_deref() == Ok("1");
+    let Some((probe, playback, seconds)) = policy(mode, grant) else {
+        eprintln!("usage: retroflux-device-session probe|library|listen|restore-panel");
+        return ExitCode::from(2);
+    };
+    match supervise(probe, playback, seconds) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("session: supervision failed: {error}");
@@ -59,7 +86,7 @@ fn verify_trial_device() -> io::Result<(&'static str, &'static str)> {
     Ok(("Anbernic RG40XX V", "BaseOS 1.7.2"))
 }
 
-fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
+fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> io::Result<u8> {
     // Block before fork so even an immediate exit stays pending for sigwait.
     // SAFETY: this single-threaded binary owns its signal dispositions for
     // its entire lifetime. The set is initialized before use and not retained.
@@ -88,7 +115,6 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     let (server, client) = UnixStream::pair()?;
     let fd = client.as_raw_fd();
     let panel = !probe && env::var("RETROFLUX_TRIAL_PANEL").as_deref() == Ok("1");
-    let volume = !probe && env::var("RETROFLUX_TRIAL_VOLUME").as_deref() == Ok("1");
     let identity = if probe {
         None
     } else {
@@ -109,7 +135,7 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
         }
         for (enabled, capability) in [
             (panel, "RETROFLUX_SESSION_BRIGHTNESS"),
-            (volume, "RETROFLUX_SESSION_SPEAKER_VOLUME"),
+            (playback.is_some(), "RETROFLUX_SESSION_SPEAKER_VOLUME"),
         ] {
             if enabled {
                 env::set_var(capability, "1");
@@ -120,8 +146,11 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     }
     // The library's private PCM omits its gain hook. Never launch in that
     // mode without the replacement lock, even if the optional worker fails.
-    let lease = if volume {
-        Some(volume::baseos().ok_or_else(|| io::Error::other("cannot lease muted speaker gain"))?)
+    let lease = if let Some(playback) = playback {
+        Some(
+            volume::baseos(playback)
+                .ok_or_else(|| io::Error::other("cannot lease speaker gain"))?,
+        )
     } else {
         None
     };

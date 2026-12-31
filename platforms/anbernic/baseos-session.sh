@@ -8,7 +8,7 @@ ram=/tmp/retroflux-trial
 	[ -f lib/libSDL2-2.0.so.0 ] && [ -f Cores/retroflux_pulse_libretro.so ] || exit 1
 read -r mode <"$ram/request"
 case $mode in
-library | probe | speaker) ;;
+library | listen | probe | speaker) ;;
 *) exit 1 ;;
 esac
 
@@ -38,15 +38,17 @@ idle && baseline || exit 1
 level=0
 speaker=0
 scale=0.0
-if [ "$mode" = speaker ]; then
-	# One short, explicitly requested Pulse probe only. Level 6 analogue
-	# lineout plus 1/4 scale in software. Never touch digital volume.
-	level=6
+# Both speaker modes require an explicit request and use the same
+# quarter-scale ceiling. Only the short probe has a fixed starting gain.
+if [ "$mode" = speaker ] || [ "$mode" = listen ]; then
 	speaker=1
 	scale=0.25
+fi
+if [ "$mode" = speaker ]; then
+	level=6
 	mode=probe
 fi
-# Probes retain their fixed PCM gain. In the muted library the supervisor
+# Probes retain their fixed PCM gain. In the interactive modes the supervisor
 # locks the same control across PCM opens, so never install a competing hook.
 gain_hook=
 if [ "$mode" = probe ]; then
@@ -110,8 +112,8 @@ trap finish EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ "$mode" = library ]; then
-	# Arm restoration before taking the muted, idle codec below baseline.
+if [ "$mode" = library ] || [ "$mode" = listen ]; then
+	# Start both interactive modes at zero with the speaker still off.
 	idle && baseline && mixer -q sset 'lineout volume' 0 &&
 		mixer sget 'lineout volume' | grep -qF 'Mono: 0 [0%]' || exit 1
 	export RETROFLUX_TRIAL_PANEL=1 RETROFLUX_TRIAL_VOLUME=1

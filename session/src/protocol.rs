@@ -208,7 +208,8 @@ mod tests {
             },
             |level| {
                 calls.push(level);
-                (calls.len() < 3).then(|| Volume::muted(level.unwrap_or(0)))
+                (calls.len() < 3)
+                    .then(|| crate::volume::Playback::Muted.reading(level.unwrap_or(0)))
             },
         )
         .unwrap();
@@ -239,7 +240,7 @@ mod tests {
                     |_| Some(Brightness { level: 10, max: 10 }),
                     |target| {
                         assert!(target.is_none());
-                        Some(Volume::muted(0))
+                        Some(crate::volume::Playback::Muted.reading(0))
                     }
                 )
                 .is_err()

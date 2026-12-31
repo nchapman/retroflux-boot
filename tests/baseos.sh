@@ -65,18 +65,27 @@ if [ "$1" = restore-panel ]; then
     exit 0
 fi
 [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
-if [ "$1" = library ]; then
+read -r request <"$HOME/request"
+case "$request" in
+    listen|speaker) speaker=1; scale=0.25; gain=6 ;;
+    library|probe) speaker=0; scale=0.0; gain=0 ;;
+    *) exit 1 ;;
+esac
+grep -Fxq "                    { name \"SPK Switch\" preserve true lock true value $speaker }" "$ALSA_CONFIG_PATH"
+grep -Fxq "    ttable.0.0 $scale" "$ALSA_CONFIG_PATH"
+grep -Fxq "    ttable.1.1 $scale" "$ALSA_CONFIG_PATH"
+if [ "$1" = library ] || [ "$1" = listen ]; then
+    [ "$1" = "$request" ]
     [ "$RETROFLUX_TRIAL_PANEL" = 1 ]
     [ "$RETROFLUX_TRIAL_VOLUME" = 1 ]
     [ -f /record/lowered ]
     if grep -q 'lineout volume' "$ALSA_CONFIG_PATH"; then exit 1; fi
-    grep -qF '"SPK Switch" preserve true lock true value 0' "$ALSA_CONFIG_PATH"
-    grep -qF 'ttable.0.0 0.0' "$ALSA_CONFIG_PATH"
-    if [ -f /record/dim ]; then echo '50 49' >"$HOME/panel-lease"; fi
+    if [ -f /record/dim ]; then printf '\062\056' >"$HOME/panel-lease"; fi # Native 50 → 46
 else
     [ -z "${RETROFLUX_TRIAL_PANEL-}" ]
     [ -z "${RETROFLUX_TRIAL_VOLUME-}" ]
-    grep -qF '"lineout volume" preserve true lock true value' "$ALSA_CONFIG_PATH"
+    [ "$1" = probe ]
+    grep -Fxq "                    { name \"lineout volume\" preserve true lock true value $gain }" "$ALSA_CONFIG_PATH"
 fi
 printf '\000' | cmp - "$RETROFLUX_STORAGE/ROMs/pulse/Pulse.pulse"
 [ "$HOME" = "$TMPDIR" ] && [ "$HOME" = "$XDG_CACHE_HOME" ] || exit 1
@@ -118,6 +127,15 @@ baseos_tests() {
 	before 'lineout volume 0' 'session library'
 	before 'session library' 'lineout volume 31'
 	[[ ! -e $fixture/record/lowered ]] || fail 'gain not restored'
+
+	baseos_fixture 'listening session starts at zero and restores after a crash'
+	echo listen >"$ram/request"
+	touch "$fixture/record/crash"
+	if boot; then fail 'lost listening crash'; else rc=$?; fi
+	[[ $rc == 139 ]] || fail 'listening session not started'
+	before 'lineout volume 0' 'session listen'
+	before 'session listen' 'SPK off'
+	before 'SPK off' 'lineout volume 31'
 
 	baseos_fixture 'unconfirmed volume setup'
 	echo library >"$ram/request"

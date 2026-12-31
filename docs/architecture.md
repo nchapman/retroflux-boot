@@ -4,7 +4,7 @@
 [Protocol v1](device.md) and the [launch contract](../PLAN.md#6-environment-contract-exported-before-launchsh)
 are the existing package interfaces. The BaseOS trial exercises
 [read-only battery](#read-only-battery-trial), [session brightness](#brightness-trial)
-and [muted speaker gain](#speaker-volume-trial) over a separate private protocol.
+and [speaker gain](#speaker-volume-trial) over a separate private protocol.
 The [Brick trials](brick.md#standalone-card-trials)
 are evidence for the design, not a new installer.
 
@@ -298,10 +298,13 @@ output; any other or missing output is rejected before touching the mixer.
 {"v":1,"id":2,"volume":{"output":"speaker","level":1,"max":6,"muted":true}}
 ```
 
-`muted` is independent of level. This [BaseOS trial](baseos.md#muted-speaker-volume)
-can only report muted speaker levels or `volume:null`. It doesn't expose
-unmute, route changes, headphones, or writes during playback. The client
-checks the output, request ID and confirmed level before displaying a reply.
+The launcher fixes playback policy for the entire trial. The [muted diagnostic](baseos.md#muted-speaker-volume)
+reports `muted:true` at every level. The [attended trial](baseos.md#attended-speaker-trial)
+reports `muted:false` with a maximum of 5. This means no independent mute,
+not that the amplifier is on or that level zero makes sound. Neither mode
+exposes route changes, headphones or writes during playback. A failed
+read or adjustment returns `volume:null`. The client checks the output,
+request ID and confirmed level before displaying a reply.
 
 ## What changes in Retroflux
 

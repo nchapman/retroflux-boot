@@ -135,6 +135,16 @@ fn a_required_gain_lease_must_exist_before_launch() {
         .unwrap();
     assert_eq!(output.status.code(), Some(125));
     assert!(output.stdout.is_empty());
+    // A listening session must acquire the lease even without an env grant.
+    for grant in [None, Some("1")] {
+        let mut command = trial.session();
+        if let Some(value) = grant {
+            command.env("RETROFLUX_TRIAL_VOLUME", value);
+        }
+        let listen = command.arg("listen").output().unwrap();
+        assert_eq!(listen.status.code(), Some(125));
+        assert!(listen.stdout.is_empty());
+    }
     let probe = trial
         .session()
         .arg("probe")

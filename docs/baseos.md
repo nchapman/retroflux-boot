@@ -85,7 +85,7 @@ Do not use the hard-deadline supervisor with real games or saves.
 
 ### Host staging
 
-Build Handheld separately at `ee78ec7` on `handheld/baseos` using the V
+Build Handheld separately on `handheld/baseos` using the V
 runtime libraries for linking and `mise run handheld:build -- rg40xxv`.
 The trial sets `RETROFLUX_RENDERER=vulkan` (hardware Vulkan first, GLES
 fallback) and `RETROFLUX_GAME_TRANSITION=instant` for both the library and
@@ -126,7 +126,8 @@ stage; don't deploy a partial tree or reuse its path.
 - The staged `trial/` corresponds to `.retroflux/baseos-trial/` on TF2.
   Verify all copies before arming. The request is one newline-terminated
   word in a fresh `/tmp/retroflux-trial/request`: `probe` (muted Pulse),
-  `library` (muted, interactive) or `speaker` (short attenuated Pulse).
+  `library` (muted, interactive), `speaker` (short attenuated Pulse) or
+  [`listen`](#attended-speaker-trial) (interactive, speaker enabled for games).
   Only after those checks, publish the intact staged `launch_frontend.sh`
   by same-card rename to `System/launch_frontend.sh`. BaseOS retries it
   without a reboot. Never overwrite another launcher.
@@ -164,12 +165,11 @@ on the physical V remain untested; the USB cable also carries ADB.
 
 ### Session brightness
 
-Only `library` opts into [the brightness exchange](architecture.md#brightness-trial).
-In the library use Start → L → Device, then Left or Right. The trial
-borrows the internal LCD at its observed starting value of **50**.
-Logical 0–10 maps to **40–50**, not off to full power. This is a deliberately
-narrow test range, not a calibration or persistent preference. Don't run
-with HDMI, a second panel controller or a different starting level.
+Both interactive modes opt into [the brightness exchange](architecture.md#brightness-trial).
+Use Start → L → Device, then Left or Right. Logical 0–10 maps to **10–50**
+in steps of four. Even the lowest setting keeps the backlight on, and
+the highest is the firmware's starting value, not maximum panel power.
+Don't run with HDMI, a second panel controller or a different starting level.
 
 [BaseOS charger-wait](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/src/charger-wait.c)
 shows the LCD 0 ioctl ABI on `/dev/disp`. The trial never blanks the
@@ -188,8 +188,11 @@ the framebuffer showed **Brightness 9 / 10** and the display driver reported
 Both uninstrumented muted Pulse probes passed pause, preview and load.
 They reported 58.6 and 58.7 fps, zero and one stall respectively, and no
 underruns. TF1 write counters didn't change.
-Physical controls, visible luminance, usability of the range and unplugged
-behavior still need an attended check.
+During the first hands-on test all three sweeps registered, but the original
+40–50 range was hard to see. With the wider scale a scripted sweep took the
+LCD PWM duty from 3,984 to 859 ns in ten steps (20,000 ns period), returning
+to 3,984 ns on exit. The owner saw an improvement. This isn't a measurement
+of luminance or an unplugged test.
 
 ### Muted speaker volume
 
@@ -226,6 +229,25 @@ The separate uninstrumented muted probe passed pause, preview and load
 at 58.4 fps with one stall and no underruns. TF1 write counters were
 unchanged. Audible response, physical keys and headphones remain untested.
 
+### Attended speaker trial
+
+Choose `listen` only with someone present and headphones and HDMI unplugged
+throughout. Start at **0 / 5**. In the library, tap Volume + or use
+**Start → L → Device → Speaker volume**. The library makes no sound. Launch
+Pulse to listen, then return to the library to change the level. There is
+no in-game adjustment, hotplug protection or saved preference.
+
+The supervisor requires the same exclusive gain lock and idle checks as
+`library`, plus the observed codec dB table. ALSA marks native 0 and 1 as
+mute, so logical 0–5 selects 0, 2, 3, 4, 5, 6. Positive levels span −42 to
+−36 dB. Only the game PCM switches SPK on, with quarter-scale samples.
+The separate `library` diagnostic keeps its original mute at every level.
+
+On the V a temporary build stepped 0 → 5 → 0 in this mode with confirmed
+mixer readback. The framebuffer showed **5 / 5**. It exited normally and
+restored the original mixer and LCD without changing TF1 write counters.
+This test didn't open the game PCM; audibility still needs an attended run.
+
 ### Device information
 
 In **Start → L → Device**, the two adjustable levels come first. The next
@@ -245,8 +267,7 @@ mixer and LCD. TF1 write counters didn't change.
 
 ### Library shortcuts
 
-In the supervised `library` trial, tap **Volume −/+** to step the muted
-speaker level. Hold **Menu** and tap **Volume −/+** for brightness. Both
+In either interactive trial, tap **Volume −/+** to step the speaker level. Hold **Menu** and tap **Volume −/+** for brightness. Both
 orders of overlapping presses count as a chord. Menu alone acts on release.
 Wait for readback between steps. Neither shortcut adjusts hardware during
 a game or pause. There is no extra key reader, input grab or change to Power.
@@ -283,8 +304,8 @@ and Pulse reported zero frames played despite `RUNNING`. With LINEOUT on,
 the DAC mixers routed and lineout gain at mute, the hardware clock advanced.
 The firmware default PCM hooks also enable SPK and force digital gain to 63.
 Instead we use a private ALSA configuration, zero samples and zero initial
-gain by default. Only the explicit speaker probe enables SPK, with fixed
-level 6 and quarter-scale samples.
+gain by default. Only `speaker` and `listen` enable SPK, with a ceiling of
+native level 6 and quarter-scale samples.
 ALSA restores controls on close; shell checks and repairs the known baseline
 on child failure. This isn't a hotplug handler or protection against the
 entire process tree being killed. Don't change routes during a trial.

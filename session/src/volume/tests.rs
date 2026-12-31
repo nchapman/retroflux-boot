@@ -34,7 +34,7 @@ fn session_retains_the_gain_lock_after_status_disconnect() {
     use std::os::unix::net::UnixStream;
     let mixer = Rc::new(Fake::default());
     let lock = Rc::downgrade(&mixer);
-    let lease = Lease::acquire(provider(Box::new(mixer))).unwrap();
+    let lease = Lease::acquire(provider(Box::new(mixer), Playback::Muted)).unwrap();
     let speaker = lease.controller();
     let (server, client) = UnixStream::pair().unwrap();
     drop(client);
@@ -47,8 +47,8 @@ fn session_retains_the_gain_lock_after_status_disconnect() {
 #[test]
 fn steps_to_the_probe_ceiling_and_back_without_unmuting() {
     let mixer = Rc::new(Fake::default());
-    let mut adjust = provider(Box::new(mixer.clone()));
-    assert_eq!(adjust(None), Some(Volume::muted(0)));
+    let mut adjust = provider(Box::new(mixer.clone()), Playback::Muted);
+    assert_eq!(adjust(None), Some(Playback::Muted.reading(0)));
     for level in (1..=6).chain((0..6).rev()) {
         assert_eq!(
             adjust(Some(level)),
@@ -65,16 +65,33 @@ fn steps_to_the_probe_ceiling_and_back_without_unmuting() {
 }
 
 #[test]
+fn listening_starts_silent_and_skips_the_second_codec_mute_code() {
+    let mixer = Rc::new(Fake::default());
+    let mut adjust = provider(Box::new(mixer.clone()), Playback::Speaker);
+    for (request, level, gain) in [(None, 0, 0), (Some(1), 1, 2), (Some(0), 0, 0)] {
+        let reply = adjust(request).unwrap();
+        assert_eq!((reply.level, reply.max, reply.muted), (level, 5, false));
+        assert_eq!(mixer.gain.get(), gain);
+    }
+    for next in 1..=5 {
+        assert_eq!(adjust(Some(next)).unwrap().level, next);
+        assert_eq!(mixer.gain.get(), next + 1);
+    }
+    assert_eq!(adjust(Some(6)), None);
+    assert_eq!(mixer.gain.get(), 6);
+}
+
+#[test]
 fn refuses_skips_excess_gain_route_changes_and_foreign_values() {
     for bad in [0, 2, 6, 7, 255] {
         let mixer = Rc::new(Fake::default());
-        let mut adjust = provider(Box::new(mixer.clone()));
+        let mut adjust = provider(Box::new(mixer.clone()), Playback::Muted);
         assert_eq!(adjust(Some(bad)), None);
         assert_eq!(mixer.writes.get(), 0);
     }
     for (busy, gain) in [(true, 0), (false, 1), (false, 31)] {
         let mixer = Rc::new(Fake::default());
-        let mut adjust = provider(Box::new(mixer.clone()));
+        let mut adjust = provider(Box::new(mixer.clone()), Playback::Muted);
         assert!(adjust(None).is_some());
         mixer.busy.set(busy);
         mixer.gain.set(gain);
@@ -82,7 +99,7 @@ fn refuses_skips_excess_gain_route_changes_and_foreign_values() {
         assert_eq!(mixer.writes.get(), 0);
     }
     let mixer = Rc::new(Fake::default());
-    let mut adjust = provider(Box::new(mixer.clone()));
+    let mut adjust = provider(Box::new(mixer.clone()), Playback::Muted);
     for level in 1..=6 {
         assert!(adjust(Some(level)).is_some());
     }
@@ -98,7 +115,7 @@ fn unconfirmed_gain_or_lost_route_disables_further_writes() {
             switch_on_write: !ignore,
             ..Default::default()
         });
-        let mut adjust = provider(Box::new(mixer.clone()));
+        let mut adjust = provider(Box::new(mixer.clone()), Playback::Muted);
         assert_eq!(adjust(Some(1)), None);
         mixer.busy.set(false);
         assert_eq!(adjust(None), None);

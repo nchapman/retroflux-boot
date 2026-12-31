@@ -5,10 +5,15 @@ use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 
-// Only the steps actually exercised on this panel. Zero is NOT backlight off.
-const FLOOR: u8 = 40;
+// Dim only, never blank or exceed the firmware's startup brightness.
+const FLOOR: u8 = 10;
 const START: u8 = 50;
-const MAX: u8 = START - FLOOR;
+const STEP: u8 = 4;
+const MAX: u8 = (START - FLOOR) / STEP;
+
+fn on_scale(value: u8) -> bool {
+    (FLOOR..=START).contains(&value) && (value - FLOOR).is_multiple_of(STEP)
+}
 const LEASE: &str = "/tmp/retroflux-trial/panel-lease";
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -22,7 +27,7 @@ trait Display {
     fn write(&self, value: u8) -> io::Result<()>;
 
     fn set(&self, value: u8) -> io::Result<()> {
-        if !(FLOOR..=START).contains(&value) {
+        if !on_scale(value) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         self.write(value)?;
@@ -78,8 +83,14 @@ impl Display for Lcd {
 }
 
 pub fn baseos() -> Option<impl FnMut(Option<u8>) -> Option<Brightness>> {
-    let lcd = Lcd::open().ok()?;
-    if lcd.read().ok()? != START || Path::new(LEASE).try_exists().ok()? {
+    controller(Lcd::open().ok()?, Path::new(LEASE))
+}
+
+fn controller(
+    lcd: impl Display,
+    lease: &Path,
+) -> Option<impl FnMut(Option<u8>) -> Option<Brightness>> {
+    if lcd.read().ok()? != START || lease.try_exists().ok()? {
         return None;
     }
     let mut expected = START;
@@ -88,10 +99,10 @@ pub fn baseos() -> Option<impl FnMut(Option<u8>) -> Option<Brightness>> {
         if !active {
             return None;
         }
-        let result = adjust(&lcd, Path::new(LEASE), expected, target);
+        let result = adjust(&lcd, lease, expected, target);
         match result {
             Ok(level) => {
-                expected = FLOOR + level;
+                expected = FLOOR + STEP * level;
                 Some(Brightness { level, max: MAX })
             }
             Err(error) => {
@@ -110,17 +121,17 @@ fn adjust(
     target: Option<u8>,
 ) -> io::Result<u8> {
     let current = display.read()?;
-    if current != expected || !(FLOOR..=START).contains(&current) {
+    if current != expected || !on_scale(current) {
         return Err(io::Error::other("LCD level changed outside the session"));
     }
-    let level = current - FLOOR;
+    let level = (current - FLOOR) / STEP;
     let Some(next) = target else { return Ok(level) };
     if next > MAX || next.abs_diff(level) != 1 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     // Publish both sides before the ioctl. If killed, the shell can restore
     // either state, but must not overwrite a third party's different value.
-    let native = FLOOR + next;
+    let native = FLOOR + STEP * next;
     publish(lease, [current, native])?;
     display.set(native)?;
     // Once confirmed we no longer own the old level.
@@ -143,7 +154,7 @@ fn release(display: &impl Display, lease: &Path) -> io::Result<()> {
     let [before, after] = bytes.as_slice() else {
         return Err(io::ErrorKind::InvalidData.into());
     };
-    if before.abs_diff(*after) > 1 || !bytes.iter().all(|v| (FLOOR..=START).contains(v)) {
+    if before.abs_diff(*after) > STEP || !bytes.iter().copied().all(on_scale) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let current = display.read()?;
