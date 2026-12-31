@@ -160,6 +160,41 @@ ALSA restores controls on close; shell checks and repairs the known baseline
 on child failure. This isn't a hotplug handler or protection against the
 entire process tree being killed. Don't change routes during a trial.
 
+### Vulkan: separate launch from steady play
+
+A second RAM-only pass reproduced the short Vulkan result without framebuffer
+capture: 50.1 fps with a fresh Mesa cache and 50.4 with the same cache reused.
+A diagnostic build of `a48cd8a` buffered game-step and native redraw timings
+on the playback worker and reported them after play. Same V, muted real PCM,
+640×480, no display or clock tuning.
+
+- The default Reveal animation took priority over emulation. Between steps
+  two and three, 16 consecutive redraws took 519 ms of a 536 ms gap. The
+  worker drains queued events before checking the next core deadline, and
+  native redraws can each block on presentation. A 720-presentation run
+  averaged 56.8 fps including launch; **after the first 30 steps** it ran at
+  59.4 steps/s (median interval 16.75 ms), versus 60.0 for shared GLES.
+- Selecting **Instant** instead of Reveal in the disposable build removed
+  that gap: 58.3–58.7 fps and no counted stalls over 180 presentations,
+  59.3 fps and one stall over 720. Pause, save preview, load and library
+  return passed. This isolates animation cost; it isn't an equivalent-feature
+  speedup. The interactive equivalent is App Settings → Display → Game
+  Transition → Instant (session only). The probe and interactive host use
+  different event loops; confirm the latter in person.
+- A temporary experiment applying overlays on the next active game frame
+  instead of redrawing immediately eliminated that long gap. But overlay
+  frames still took about 33 ms and the short run reported 4–5 stalls at
+  53.9–54.4 fps. Not a fix: don't lose paused or duplicate-frame redraws.
+- The Mesa error is consistent with [WSI's cached DMA-BUF capability test](https://github.com/OursCodeur/mali-panvk/blob/436f09104872d06b3d68775c4284e1ffae9af5b4/src/vulkan/wsi/wsi_common_drm.c#L95-L182).
+  A failed export becomes `VK_ERROR_FEATURE_NOT_PRESENT`; swapchain setup
+  continues. Three messages on both short and long runs, including Instant,
+  not one per frame. Requesting mailbox via Mesa didn't remove the gap.
+
+Keep GLES for now. For animated Vulkan launches, schedule due core steps
+alongside UI work and measure the cost of uploading and compositing the
+changing full-screen overlay. No driver, renderer or preference changes
+were installed.
+
 **Next attended checks:** confirm panel orientation and motion, quiet speaker
 output and physical controls, including Menu exit before timeout. Then test
 headphone policy, volume steps, independent emergency protection and graceful
