@@ -137,6 +137,26 @@ not proof of correct button mappings or SDL access.
 | Audio | ALSA card `audiocodec`; MainUI held the playback PCM and control device. The early hook precedes the stock mixer commands. |
 | Power | `ondemand` governor, frequencies 408–2000 MHz; AXP2202 battery and USB power supplies, `freeze` and `mem` sleep states. `/sbin/poweroff` is BusyBox. The init shutdown sequence includes `K99umount`. One stock Apps suspend verified below; no register access or shutdown test. |
 
+### Vulkan device creation (no presentation)
+
+A temporary AArch64 probe in RAM loaded stock `/usr/lib/libvulkan.so.1`
+while MainUI ran. The loader and the single integrated **PowerVR Rogue
+GE8300** both reported **Vulkan 1.3.225** (Rogue DDK 1.19@6345021). Resolve
+`vkEnumerateInstanceVersion` through `vkGetInstanceProcAddr(NULL, …)`;
+the loader didn't export it directly.
+
+- Created a Vulkan 1.0 instance and logical device without optional extensions.
+  Retrieved queue 0 from family 0 (two queues, graphics + compute + transfer).
+  One device-local heap reported 1,022,291,968 bytes, including host-visible
+  memory types. This isn't a free-memory budget. Maximum 2D dimension: 4096.
+- Enumerated 12 instance and 87 device extensions, including `VK_KHR_surface`,
+  `VK_KHR_display`, `VK_EXT_headless_surface` and `VK_KHR_swapchain`.
+  No draw, queue submission, surface, swapchain or panel access was tested.
+- Query the physical device count first, then pass that capacity. The first
+  probe passed capacity eight, saw eight reported and crashed inspecting a
+  second entry. Two count-first runs found one device and exited cleanly.
+  MainUI kept its PID and the temporary probe was removed after each run.
+
 ## Power and suspend investigation
 
 **Power triggered real `mem` suspend and wake with Retroflux under stock

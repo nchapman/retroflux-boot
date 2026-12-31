@@ -129,6 +129,22 @@ The [Plus hook](../platforms/rg35xxplus/platform.sh) only recognizes
 `RG35xxPlus`. It would fall back on this unit. Don't use the Plus package
 as an RG40XX V build or drop the model check to force a launch.
 
+### Vulkan: CPU only on this firmware
+
+A headless AArch64 probe in `/run` created a Vulkan 1.0 instance through
+loader 1.3.204. It enumerated **one CPU device**, `llvmpipe (LLVM 13.0.1,
+128 bits)` (Mesa Lavapipe, API 1.2.204). Logical device creation and queue
+retrieval succeeded, but the graphics/compute/transfer queue belongs to the
+CPU, not the Mali-G31. No rendering or presentation was attempted. The
+menu kept its PID and the temporary probe was removed.
+
+The kernel reported Mali-G31 r0p0, `mali_kbase` r20p0-01rel0 and `/dev/mali0`.
+Neither `/usr/lib` nor `/usr/lib32`'s `libmali.so.0.20.0` exported `vk*`
+symbols. The stock AArch64 ICD manifests covered Lavapipe, Broadcom,
+Freedreno and Radeon, not Mali. Keep GLES for the V. Unlike the
+[Brick](brick.md#vulkan-device-creation-no-presentation), successful Vulkan
+initialization here doesn't establish a hardware path.
+
 ## Attended Apps trial (not a boot package)
 
 **Exit with MENU at the library root.** Power shut down the handheld during
