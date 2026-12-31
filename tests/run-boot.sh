@@ -15,7 +15,7 @@ tools/compose.sh "$work/dist" >/dev/null
 # are fixtures. Copy regular utilities rather than exposing all of /usr/bin.
 bin=$work/bin
 mkdir "$bin"
-for tool in sh cat grep ln mkdir rm mv cp chmod cmp tar gzip date mktemp strings dirname env; do
+for tool in sh cat grep ln mkdir rm mv cp dd chmod cmp tar gzip date mktemp strings dirname env; do
 	cp -L "$(type -P "$tool")" "$bin/$tool"
 done
 # Exercise the real ash interpreter (including RAM re-exec), tar and binary

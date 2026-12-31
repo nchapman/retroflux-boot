@@ -300,13 +300,16 @@ output; any other or missing output is rejected before touching the mixer.
 
 The launcher fixes playback policy for the entire trial. The [muted diagnostic](baseos.md#muted-speaker-volume)
 reports `muted:true` at every level. The [attended trial](baseos.md#attended-speaker-trial)
-reports `muted:false` with a maximum of 5. This means no independent mute,
+reports `muted:false` with a maximum of 30. This means no independent mute,
 not that the amplifier is on or that level zero makes sound. Only `listen`
 can adjust an active stream. The supervisor checks the PCM owner against
 the launched child's threads and checks the speaker and DAC switches
 before and after each write. Neither mode exposes route changes or
 headphones. A failed read or adjustment returns `volume:null`. The client checks the output,
-request ID and confirmed level before displaying a reply.
+request ID and confirmed level before displaying a reply. The live UI
+shows the percentage of the step range, not a percentage of PCM amplitude.
+Only the supervisor restores the saved speaker step, before launching the
+frontend. The shell persists confirmed changes at session exit.
 
 ## What changes in Retroflux
 

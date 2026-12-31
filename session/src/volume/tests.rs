@@ -30,7 +30,7 @@ impl Mixer for Rc<Fake> {
         Some(self.gain.get())
     }
     fn write(&self, native: u8) -> bool {
-        assert!(native <= 6);
+        assert!(native <= 31);
         self.writes.set(self.writes.get() + 1);
         if !self.ignore {
             self.gain.set(native);
@@ -48,7 +48,7 @@ fn speaker_steps_continue_across_owned_playback_but_muted_and_foreign_sessions_r
         (Playback::Speaker, 43, false),
     ] {
         let mixer = Rc::new(Fake::default());
-        let lease = Lease::acquire(provider(Box::new(mixer.clone()), mode)).unwrap();
+        let lease = Lease::acquire(provider(Box::new(mixer.clone()), mode, None)).unwrap();
         let mut adjust = lease.controller(child);
         mixer.playing.set(true);
         assert_eq!(adjust(Some(1)).is_some(), allowed);
@@ -61,7 +61,7 @@ fn speaker_steps_continue_across_owned_playback_but_muted_and_foreign_sessions_r
 #[test]
 fn owned_xrun_refuses_a_step_without_losing_the_confirmed_gain() {
     let mixer = Rc::new(Fake::default());
-    let lease = Lease::acquire(provider(Box::new(mixer.clone()), Playback::Speaker)).unwrap();
+    let lease = Lease::acquire(provider(Box::new(mixer.clone()), Playback::Speaker, None)).unwrap();
     let mut adjust = lease.controller(42);
     mixer.playing.set(true);
     assert_eq!(adjust(Some(1)), Some(Playback::Speaker.reading(1)));
@@ -99,7 +99,7 @@ fn session_retains_the_gain_lock_after_status_disconnect() {
     use std::os::unix::net::UnixStream;
     let mixer = Rc::new(Fake::default());
     let lock = Rc::downgrade(&mixer);
-    let lease = Lease::acquire(provider(Box::new(mixer), Playback::Muted)).unwrap();
+    let lease = Lease::acquire(provider(Box::new(mixer), Playback::Muted, None)).unwrap();
     let speaker = lease.controller(42);
     let (server, client) = UnixStream::pair().unwrap();
     drop(client);
@@ -110,7 +110,7 @@ fn session_retains_the_gain_lock_after_status_disconnect() {
 }
 
 fn idle(mixer: Rc<Fake>, mode: Playback) -> impl FnMut(Option<u8>) -> Option<Volume> {
-    let mut adjust = provider(Box::new(mixer), mode);
+    let mut adjust = provider(Box::new(mixer), mode, None);
     move |target| adjust(None, target)
 }
 
@@ -140,15 +140,116 @@ fn listening_starts_silent_and_skips_the_second_codec_mute_code() {
     let mut adjust = idle(mixer.clone(), Playback::Speaker);
     for (request, level, gain) in [(None, 0, 0), (Some(1), 1, 2), (Some(0), 0, 0)] {
         let reply = adjust(request).unwrap();
-        assert_eq!((reply.level, reply.max, reply.muted), (level, 5, false));
+        assert_eq!((reply.level, reply.max, reply.muted), (level, 30, false));
         assert_eq!(mixer.gain.get(), gain);
     }
-    for next in 1..=5 {
-        assert_eq!(adjust(Some(next)).unwrap().level, next);
-        assert_eq!(mixer.gain.get(), next + 1);
+    for next in (1..=30).chain((0..30).rev()) {
+        let reading = adjust(Some(next)).unwrap();
+        assert_eq!((reading.level, reading.max), (next, 30));
+        assert_eq!(mixer.gain.get(), if next == 0 { 0 } else { next + 1 });
     }
-    assert_eq!(adjust(Some(6)), None);
-    assert_eq!(mixer.gain.get(), 6);
+    assert_eq!(adjust(Some(31)), None);
+    assert_eq!(mixer.gain.get(), 0);
+}
+
+fn with_ram(test: impl FnOnce(&Path)) {
+    let dir = std::env::temp_dir().join(format!(
+        "speaker-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    test(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn restores_before_launch_and_remembers_only_confirmed_changes_including_zero() {
+    with_ram(|ram| {
+        let mixer = Rc::new(Fake::default());
+        let start = || {
+            Lease::acquire(provider(
+                Box::new(mixer.clone()),
+                Playback::Speaker,
+                Some(ram.to_owned()),
+            ))
+        };
+        let saved = ram.join("speaker.saved");
+        let changed = ram.join("speaker.changed");
+        std::fs::write(&saved, [30, !30u8]).unwrap();
+        let lease = start().unwrap();
+        assert_eq!(mixer.gain.get(), 31);
+        let mut adjust = lease.controller(42);
+        assert_eq!(adjust(None), Some(Playback::Speaker.reading(30)));
+        assert!(!changed.exists());
+        mixer.playing.set(true);
+        for level in (0..30).rev() {
+            assert_eq!(adjust(Some(level)), Some(Playback::Speaker.reading(level)));
+            assert_eq!(std::fs::read(&changed).unwrap(), [level, !level]);
+        }
+        mixer.busy.set(true);
+        assert_eq!(adjust(Some(1)), None);
+        assert_eq!(std::fs::read(&changed).unwrap(), [0, 255]);
+    });
+}
+
+#[test]
+fn staging_failure_keeps_readback_but_invalidates_the_previous_louder_step() {
+    with_ram(|ram| {
+        let mixer = Rc::new(Fake::default());
+        let lease = Lease::acquire(provider(
+            Box::new(mixer.clone()),
+            Playback::Speaker,
+            Some(ram.to_owned()),
+        ))
+        .unwrap();
+        let mut adjust = lease.controller(42);
+        let changed = ram.join("speaker.changed");
+        for level in 1..=30 {
+            assert_eq!(adjust(Some(level)), Some(Playback::Speaker.reading(level)));
+        }
+        assert_eq!(std::fs::read(&changed).unwrap(), [30, !30u8]);
+        std::fs::create_dir(ram.join("speaker.pending")).unwrap();
+        assert_eq!(adjust(Some(29)), Some(Playback::Speaker.reading(29)));
+        assert_eq!(mixer.gain.get(), 30);
+        assert!(!changed.exists());
+    });
+}
+
+#[test]
+fn invalid_or_missing_preferences_start_at_zero_and_restore_requires_confirmed_idle_gain() {
+    with_ram(|ram| {
+        let start = |mixer| {
+            Lease::acquire(provider(
+                Box::new(mixer),
+                Playback::Speaker,
+                Some(ram.to_owned()),
+            ))
+        };
+        let mixer = Rc::new(Fake::default());
+        let saved = ram.join("speaker.saved");
+        assert!(start(mixer.clone()).is_some());
+        for record in [&[30][..], &[30, 0], &[31, !31u8], &[30, !30u8, 0]] {
+            std::fs::write(&saved, record).unwrap();
+            assert!(start(mixer.clone()).is_some());
+        }
+        assert_eq!(mixer.writes.get(), 0);
+        std::fs::write(&saved, [12, !12u8]).unwrap();
+        mixer.gain.set(1);
+        assert!(start(mixer.clone()).is_none());
+        mixer.gain.set(0);
+        mixer.playing.set(true);
+        assert!(start(mixer.clone()).is_none());
+        assert_eq!(mixer.writes.get(), 0);
+        assert!(
+            start(Rc::new(Fake {
+                ignore: true,
+                ..Default::default()
+            }))
+            .is_none()
+        );
+        assert!(!ram.join("speaker.changed").exists());
+    });
 }
 
 #[test]

@@ -135,7 +135,8 @@ stage; don't deploy a partial tree or reuse its path.
   launching, consumes the request once and runs with a clean environment
   and a private tmpfs over `/data`. This is isolation from accidental writes,
   not a sandbox for untrusted code. HOME, temporary files, caches, test ROM,
-  preferences and saves are disposable RAM files. No readiness marker from
+  frontend preferences and saves are disposable RAM files. Only `listen`
+  persists a confirmed speaker setting on TF2. No readiness marker from
   an automated probe counts as a library launch.
 - [The Rust supervisor](../session/src/main.rs) runs one fixed child. Probe
   deadline: 30 s. Library deadline: 90 s. Timeout (124) and interruption
@@ -232,29 +233,42 @@ unchanged. Audible response, physical keys and headphones remain untested.
 ### Attended speaker trial
 
 Choose `listen` only with someone present and headphones and HDMI unplugged
-throughout. Start at **0 / 5**. Launch Pulse and tap **Volume +** while
-playing. The same keys work in the library and pause menu. The library
-makes no sound. There is no hotplug protection or saved preference.
+throughout. Check the level in **Device** before launching Pulse. The first
+session starts at **0%**; later sessions restore the previous setting.
+Tap **Volume −/+** in the library, in a game or on pause. Only the game PCM
+switches SPK on. There is no hotplug protection.
 
-The supervisor requires the same exclusive gain lock and initial idle checks
-as `library`, plus the observed codec dB table. ALSA marks native 0 and 1 as
-mute, so logical 0–5 selects 0, 2, 3, 4, 5, 6. Positive levels span −42 to
-−36 dB. Only the game PCM switches SPK on, with quarter-scale samples.
-The separate `library` diagnostic keeps its original mute at every level.
+The supervisor locks the gain at zero, checks the idle route and verifies
+the codec's dB table. Native 0 and 1 both mean mute. Step 0 selects 0;
+steps 1–30 select 2–31, from −42 to +1.5 dB in 1.5 dB increments. The UI
+rounds the confirmed step to a percentage. The samples are at unity gain.
+The muted `library` diagnostic and fixed-gain probes neither read nor write
+the listening preference.
 
-The first attended run was silent at 3 / 5 despite 485,376 frames played.
+On exit, including timeout, the shell publishes the last confirmed change
+to `.retroflux/rg40xxv-speaker-v1` on TF2 by same-directory rename after
+mixer recovery. The two bytes are the step and its bitwise complement.
+Missing, malformed and out-of-range records start at zero. Only the
+initial idle lease can restore a saved step. A RAM staging failure reports
+an error and clears the old preference if TF2 is still available. Changes
+stay in RAM until exit; loss of power or the launcher can lose the latest
+change. Check the level before resuming after a failed save.
+
 [Pulse](https://github.com/nchapman/retroflux-sdk/blob/a7e2fc831ae4b403a60b07164bc4ec9a03ab8a55/cores/pulse/src/lib.rs#L191-L200)
-generates opposite channels. Only for this Pulse listening trial, send
-left to both outputs. A host ALSA file capture of 48,000 synthetic frames
-confirmed that the old channels sum to zero and the new channels match
-at quarter scale. This doesn't prove the V sums them or that the tone is
-audible. Don't apply this mapping to normal stereo games.
+generates opposite channels. The first attended run was silent despite
+485,376 frames played. Sending left to both outputs made the tone audible
+and the physical keys worked, but the old quarter-scale, five-step trial
+was very quiet. Keep this channel override specific to the disposable
+Pulse library, never normal games. Offline ALSA file captures confirmed
+48,000 frames of distinct stereo samples at unity before the override and
+two copies of left afterward. This doesn't establish the V's wiring.
 
-On the V a scripted run with zero-scale samples verified the active speaker
-route and Vulkan overlays at 1 → 2 → 1, expiry and a step to 0 on pause.
-The instrumented segment recorded three underruns. Interrupting the session
-restored the mixer and LCD; TF1 write counters were unchanged. Confirm
-physical in-game keys and audibility with the clean build.
+A scripted V run with zero-scale samples swept 0 → 30 → 1 with the PCM
+closed. Captures showed **100%** and **3%**. A fresh session restored step
+1, stepped to 0 and showed **3% → 0%** during Vulkan Pulse. It ended with
+zero saved. Both runs exited normally and restored the mixer and LCD;
+TF1 write counters held. The game segment recorded two underruns and no
+xruns. Confirm loudness with the uninstrumented build.
 
 ### Device information
 
@@ -277,8 +291,8 @@ mixer and LCD. TF1 write counters didn't change.
 
 In either interactive trial, tap **Volume −/+** to step the speaker level. Hold **Menu** and tap **Volume −/+** for brightness. Both
 orders of overlapping presses count as a chord. Menu alone acts on release.
-Wait for readback between steps. Neither shortcut adjusts hardware during
-a game or pause. There is no extra key reader, input grab or change to Power.
+Wait for readback between steps. Only `listen` supports in-game and paused
+volume changes. Brightness stays library-only. There is no extra key reader, input grab or change to Power.
 
 The V's live device tree labels Menu, Volume − and Volume + as Linux codes
 312, 114 and 115. The controller advertises 304–316, 354, 1, 114 and 115 in
@@ -301,7 +315,7 @@ with Menu. Both runs restored the mixer and LCD; TF1 write counters held.
 | Test | Observed |
 | --- | --- |
 | Live library handoff | About 0.29 s from the launcher's RAM `started` event to first `ready` creation over ADB, not power-on to visible library. Framebuffer capture showed Library, pulse and All Games. At that sample Handheld RSS was 41,744 KiB, supervisor 932 KiB. |
-| Input | SDL opened `ANBERNIC-keys` (17 buttons, four axes, one hat). [System keys](#library-shortcuts) tested with scripted SDL events only. |
+| Input | SDL opened `ANBERNIC-keys` (17 buttons, four axes, one hat). [System keys](#library-shortcuts) exercised with scripted events and physical presses. |
 | TF2 Pulse (initial GLES baseline) | SDL `mali`, 640×480, Mali-G31 GLES 3.2, shared GLES. Both muted and low speaker trials reported 180 presentations, 59.8 fps, zero stalls, pause, save preview, load and library restoration, exit 0. SDL logged missing `setterm` at window setup/teardown. |
 | Playback | 48 kHz stereo, S32_LE, 2,048-frame periods. Each TF2 probe reported 149,504 played, no drops, underruns, xruns or timeouts. With SPK on, lineout read 6/31 and the PCM hardware pointer advanced. Audibility and quality need ears. |
 | Failure | The library deadline returned 124. TERM sent to our supervisor during a separate muted Pulse run returned 143. The PCM closed, mixer snapshot matched its baseline and no child remained. |
@@ -312,8 +326,8 @@ and Pulse reported zero frames played despite `RUNNING`. With LINEOUT on,
 the DAC mixers routed and lineout gain at mute, the hardware clock advanced.
 The firmware default PCM hooks also enable SPK and force digital gain to 63.
 Instead we use a private ALSA configuration, zero samples and zero initial
-gain by default. Only `speaker` and `listen` enable SPK, with a ceiling of
-native level 6 and quarter-scale samples.
+gain by default. Only `speaker` and `listen` enable SPK. The short `speaker`
+probe retains native level 6 and quarter-scale samples.
 ALSA restores controls on close; shell checks and repairs the known baseline
 on child failure. This isn't a hotplug handler or protection against the
 entire process tree being killed. Don't change routes during a trial.
@@ -356,9 +370,9 @@ zero stalls and no audio underruns or xruns. Pause, unfiltered save preview
 and load passed, exit 0. The Mesa warnings remained. This tests the setting,
 not a fix for animated launches or a measurement of physical scanout.
 
-**Next attended checks:** confirm panel orientation and motion, quiet speaker
-output and physical controls, including Menu exit before timeout. Then test
-headphone policy, volume steps, independent emergency protection and graceful
+**Next attended checks:** confirm speaker mute and usable loudness across the
+new range, starting low. Then test headphone policy, independent emergency
+protection and graceful
 recovery before considering an unattended install. No suspend, reboot or
 poweroff tested here.
 

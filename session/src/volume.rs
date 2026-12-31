@@ -1,9 +1,10 @@
 //! Playback policy is fixed at launch. Only listen can step the child's active route.
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-// Never exceed the earlier attenuated Pulse probe, even with the speaker off.
-const MAX: u8 = 6;
+const LINEOUT_MAX: u8 = 31;
+const DIAGNOSTIC_MAX: u8 = 6;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Volume {
@@ -22,10 +23,18 @@ pub enum Playback {
 impl Playback {
     // The codec marks both 0 and 1 as mute. In the listening trial the
     // first positive step must reach a non-muted setting.
-    fn gains(self) -> &'static [u8] {
+    fn max(self) -> u8 {
         match self {
-            Self::Muted => &[0, 1, 2, 3, 4, 5, MAX],
-            Self::Speaker => &[0, 2, 3, 4, 5, MAX],
+            Self::Muted => DIAGNOSTIC_MAX,
+            Self::Speaker => LINEOUT_MAX - 1,
+        }
+    }
+
+    fn gain(self, level: u8) -> u8 {
+        debug_assert!(level <= self.max());
+        match self {
+            Self::Speaker if level != 0 => level + 1,
+            _ => level,
         }
     }
 
@@ -33,7 +42,7 @@ impl Playback {
         Volume {
             output: "speaker",
             level,
-            max: (self.gains().len() - 1) as u8,
+            max: self.max(),
             // This flag describes an independent mute, not zero gain.
             muted: matches!(self, Self::Muted),
         }
@@ -93,14 +102,37 @@ type Adjustment = Box<dyn FnMut(Option<u32>, Option<u8>) -> Option<Volume> + Sen
 
 pub fn baseos(playback: Playback) -> Option<Lease<Adjustment>> {
     crate::verify_trial_device().ok()?;
-    Lease::acquire(Box::new(provider(open(playback)?, playback)))
+    let ram = matches!(playback, Playback::Speaker).then(|| PathBuf::from("/tmp/retroflux-trial"));
+    Lease::acquire(Box::new(provider(open(playback)?, playback, ram)))
+}
+
+// Two bytes in the versioned preference: step and its complement. Don't
+// promote a truncated, corrupt or old trial value to a loud startup level.
+fn saved_level(ram: &Path) -> Option<u8> {
+    let record = std::fs::read(ram.join("speaker.saved")).ok()?;
+    let [level, check] = record.as_slice() else {
+        return None;
+    };
+    (*level <= Playback::Speaker.max() && *check == !*level).then_some(*level)
+}
+
+fn remember(ram: &Path, level: u8) -> std::io::Result<()> {
+    // Publish in tmpfs. The shell copies the last complete change to TF2
+    // once, after restoring the mixer, even on a session timeout.
+    let pending = ram.join("speaker.pending");
+    std::fs::write(&pending, [level, !level])?;
+    std::fs::rename(pending, ram.join("speaker.changed"))
 }
 
 fn provider(
     mixer: Box<impl Mixer + ?Sized>,
     playback: Playback,
+    ram: Option<PathBuf>,
 ) -> impl FnMut(Option<u32>, Option<u8>) -> Option<Volume> {
-    let gains = playback.gains();
+    let mut restore = ram
+        .as_deref()
+        .and_then(saved_level)
+        .filter(|&level| level != 0);
     // The shell establishes zero before launch. Never adopt an unexpected
     // value or trust a failed write, even if the UI asks for another read.
     let mut expected = Some(0);
@@ -111,7 +143,7 @@ fn provider(
             Playback::Muted => None,
         };
         let route = mixer.route(owner)?;
-        if mixer.read()? != gains[current as usize] {
+        if mixer.read()? != playback.gain(current) {
             return None;
         }
         if route == Route::Xrun {
@@ -120,16 +152,33 @@ fn provider(
             expected = Some(current);
             return None;
         }
-        if let Some(next) = target {
-            let native = *gains.get(next as usize)?;
-            if next.abs_diff(current) != 1 || !mixer.write(native) {
+        // Only the lease's initial read may restore a non-adjacent level,
+        // before launching the frontend and with every route still off.
+        let saved = restore.take();
+        if saved.is_some() && (player.is_some() || target.is_some() || route != Route::Idle) {
+            return None;
+        }
+        let level = target.or(saved).unwrap_or(current);
+        if target.is_some() && (level > playback.max() || level.abs_diff(current) != 1) {
+            return None;
+        }
+        if level != current {
+            let native = playback.gain(level);
+            if !mixer.write(native) {
                 return None;
             }
             if mixer.read()? != native || mixer.route(owner)? != route {
                 return None;
             }
         }
-        let level = target.unwrap_or(current);
+        if let (Some(ram), Some(next)) = (&ram, target)
+            && let Err(error) = remember(ram, next)
+        {
+            // Never let the shell publish a stale, potentially louder step.
+            // Unlinking the marker needs no new space on a full tmpfs.
+            let _ = std::fs::remove_file(ram.join("speaker.changed"));
+            eprintln!("session: cannot stage speaker preference: {error}");
+        }
         expected = Some(level);
         Some(playback.reading(level))
     }
@@ -145,7 +194,7 @@ use native::open;
 
 #[cfg(target_arch = "aarch64")]
 mod native {
-    use super::{MAX, Mixer, Playback, Route, pcm_route};
+    use super::{DIAGNOSTIC_MAX, LINEOUT_MAX, Mixer, Playback, Route, pcm_route};
     use alsa::ctl::{Ctl, ElemId, ElemIface, ElemType, ElemValue};
     use alsa::poll::Descriptors;
     use std::{ffi::CStr, fs};
@@ -180,17 +229,19 @@ mod native {
         // Only the supervisor owns analogue gain; the PCM still owns its
         // output routes. The kernel releases the lock on exit, even SIGKILL.
         ctl.elem_lock(&gain).ok()?;
-        if ctl.convert_to_db(&gain, MAX.into()).ok()?.0 > -3600 {
+        if ctl.convert_to_db(&gain, DIAGNOSTIC_MAX.into()).ok()?.0 > -3600 {
             return None;
         }
         if matches!(playback, Playback::Speaker) {
             // ALSA control.h SND_CTL_TLV_DB_GAIN_MUTE. Reject a different
             // codec curve rather than guessing what zero or a step means.
-            for (value, expected) in [-9_999_999, -9_999_999, -4200, -4050, -3900, -3750, -3600]
-                .into_iter()
-                .enumerate()
-            {
-                if ctl.convert_to_db(&gain, value as i64).ok()?.0 != expected {
+            for value in 0..=i64::from(LINEOUT_MAX) {
+                let expected = if value < 2 {
+                    -9_999_999
+                } else {
+                    -4200 + 150 * (value - 2)
+                };
+                if ctl.convert_to_db(&gain, value).ok()?.0 != expected {
                     return None;
                 }
             }
@@ -253,7 +304,7 @@ mod native {
                 return false;
             };
             value.set_id(&self.gain);
-            native <= MAX
+            native <= LINEOUT_MAX
                 && value.set_integer(0, native.into()).is_some()
                 && self.ctl.elem_write(&value).is_ok()
         }

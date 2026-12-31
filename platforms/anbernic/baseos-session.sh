@@ -1,7 +1,14 @@
 #!/bin/sh
 # Runs inside the launcher's private mount namespace with a fresh RAM home.
 set -eu
-cd /mnt/sdcard/.retroflux/baseos-trial
+# Inherit the launcher's pinned trial directory rather than looking up TF2 again.
+[ "$(pwd -P)" = /mnt/sdcard/.retroflux/baseos-trial ] || exit 1
+tf2() {
+	[ "$(grep -c ' /mnt/sdcard ' /proc/mounts)" = 1 ] &&
+		grep -q '^/dev/mmcblk1p1 /mnt/sdcard vfat rw,' /proc/mounts &&
+		[ ! -e /run/baseos-shutting-down ] && [ ! -s /run/usb-storage-device ]
+}
+tf2 || exit 1
 ram=/tmp/retroflux-trial
 [ "$HOME" = "$ram" ] && grep -q '^tmpfs /data tmpfs ' /proc/mounts || exit 1
 [ -x ./retroflux-device-session ] && [ -x ./retroflux-handheld ] &&
@@ -38,20 +45,26 @@ idle && baseline || exit 1
 level=0
 speaker=0
 scale=0.0
-right_source=1
-# The only trial content is Pulse. Its channels are exact opposites; a
-# mono sum cancels the test tone. Duplicate left without summing or boosting.
-if [ "$mode" = listen ]; then right_source=0; fi
-# Both speaker modes require an explicit request and use the same
-# quarter-scale ceiling. Only the short probe has a fixed starting gain.
-if [ "$mode" = speaker ] || [ "$mode" = listen ]; then
+preference=../rg40xxv-speaker-v1
+case $mode in
+listen)
+	speaker=1
+	scale=1.0
+	# Empty means unchanged. The supervisor removes it on staging failure.
+	: >"$ram/speaker.changed"
+	if [ -f "$preference" ]; then
+		# Bound even a damaged preference. The supervisor validates the record.
+		dd if="$preference" of="$ram/speaker.saved" bs=1 count=3 2>/dev/null
+	fi
+	;;
+speaker)
+	# The short fixed-gain probe isn't an interactive volume setting.
 	speaker=1
 	scale=0.25
-fi
-if [ "$mode" = speaker ]; then
 	level=6
 	mode=probe
-fi
+	;;
+esac
 # Probes retain their fixed PCM gain. In the interactive modes the supervisor
 # locks the same control across PCM opens, so never install a competing hook.
 gain_hook=
@@ -81,7 +94,7 @@ pcm.!default {
         format S32_LE
     }
     ttable.0.0 $scale
-    ttable.$right_source.1 $scale
+    ttable.1.1 $scale
 }
 EOF
 
@@ -90,11 +103,29 @@ mkdir "$ram/card"
 mkdir -p "$ram/card/ROMs/pulse"
 # Pulse expects one binary starting column (0..15), not a text placeholder.
 printf '\000' >"$ram/card/ROMs/pulse/Pulse.pulse"
+# Only the disposable Pulse library needs this exception to stereo. Pulse
+# deliberately generates opposing channels that disappear on the V speaker.
+if [ "$mode" = listen ]; then
+	echo 'pcm.default.!ttable { 0.0 1.0 0.1 1.0 }' >>"$ram/alsa.conf"
+fi
 export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE="$ram/card"
 # Prefer hardware Vulkan with GLES fallback. Avoid blocking play on Reveal redraws.
 export RETROFLUX_RENDERER=vulkan RETROFLUX_GAME_TRANSITION=instant
 export RETROFLUX_READY="$ram/ready" RETROFLUX_LAUNCH_LOG=1
 [ ! -e "$ram/panel-lease" ] || exit 1
+save_volume() {
+	if [ ! -f "$ram/speaker.changed" ]; then
+		# Staging failed. Don't restore an older, possibly louder level.
+		tf2 && rm -f "$preference"
+		return 1
+	fi
+	[ -s "$ram/speaker.changed" ] || return 0
+	# Only the supervisor publishes changed levels, after gain readback.
+	# Rename on TF2, not across filesystems, and never replace a directory.
+	tf2 && [ ! -d "$preference" ] && [ ! -d "$preference.new" ] &&
+		cp "$ram/speaker.changed" "$preference.new" &&
+		mv -f "$preference.new" "$preference"
+}
 finish() {
 	status=$?
 	trap '' HUP INT TERM
@@ -109,6 +140,10 @@ finish() {
 		echo 'Retroflux: panel restoration failed' >&2
 		status=1
 	fi
+	if [ "$mode" = listen ] && ! save_volume; then
+		echo 'Retroflux: speaker preference not saved' >&2
+		status=1
+	fi
 	exit "$status"
 }
 # A foreground wait defers these traps until the supervisor has returned.
@@ -117,7 +152,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 if [ "$mode" = library ] || [ "$mode" = listen ]; then
-	# Start both interactive modes at zero with the speaker still off.
+	# The supervisor may restore a saved step only after it locks zero.
 	idle && baseline && mixer -q sset 'lineout volume' 0 &&
 		mixer sget 'lineout volume' | grep -qF 'Mono: 0 [0%]' || exit 1
 	export RETROFLUX_TRIAL_PANEL=1 RETROFLUX_TRIAL_VOLUME=1

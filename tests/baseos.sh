@@ -67,18 +67,18 @@ fi
 [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
 read -r request <"$HOME/request"
 case "$request" in
-    listen|speaker) speaker=1; scale=0.25; gain=6 ;;
+    listen) speaker=1; scale=1.0 ;;
+    speaker) speaker=1; scale=0.25; gain=6 ;;
     library|probe) speaker=0; scale=0.0; gain=0 ;;
     *) exit 1 ;;
 esac
 grep -Fxq "                    { name \"SPK Switch\" preserve true lock true value $speaker }" "$ALSA_CONFIG_PATH"
 grep -Fxq "    ttable.0.0 $scale" "$ALSA_CONFIG_PATH"
+grep -Fxq "    ttable.1.1 $scale" "$ALSA_CONFIG_PATH"
 if [ "$request" = listen ]; then
-    # Pulse's right channel is the inverse of left; feed left to both outputs.
-    grep -Fxq "    ttable.0.1 $scale" "$ALSA_CONFIG_PATH"
-    if grep -Fq 'ttable.1.' "$ALSA_CONFIG_PATH"; then exit 1; fi
+    grep -Fxq 'pcm.default.!ttable { 0.0 1.0 0.1 1.0 }' "$ALSA_CONFIG_PATH"
 else
-    grep -Fxq "    ttable.1.1 $scale" "$ALSA_CONFIG_PATH"
+    if grep -q '!ttable' "$ALSA_CONFIG_PATH"; then exit 1; fi
 fi
 [ "$(grep -c 'ttable\.' "$ALSA_CONFIG_PATH")" = 2 ]
 if [ "$1" = library ] || [ "$1" = listen ]; then
@@ -87,6 +87,13 @@ if [ "$1" = library ] || [ "$1" = listen ]; then
     [ "$RETROFLUX_TRIAL_VOLUME" = 1 ]
     [ -f /record/lowered ]
     if grep -q 'lineout volume' "$ALSA_CONFIG_PATH"; then exit 1; fi
+    if [ -f /record/remember ]; then
+        [ "$request" = listen ]
+        cmp "$HOME/speaker.saved" /record/remember
+        printf '\004\373' >"$HOME/speaker.changed"
+        if [ -e /record/stage-failed ]; then rm "$HOME/speaker.changed"; fi
+        if [ -e /record/storage ]; then echo host >/run/usb-storage-device; fi
+    fi
     if [ -f /record/dim ]; then printf '\062\056' >"$HOME/panel-lease"; fi # Native 50 → 46
 else
     [ -z "${RETROFLUX_TRIAL_PANEL-}" ]
@@ -108,6 +115,7 @@ if [ -e /record/interrupt ]; then
     kill -TERM "$PPID"
 fi
 if [ -e /record/crash ]; then : >/record/speaker-on; exit 139; fi
+if [ -e /record/timeout ]; then exit 124; fi
 EOF
 	chmod +x "$fixture/bin/"* "$trial/retroflux-device-session"
 }
@@ -131,6 +139,7 @@ baseos_tests() {
 	boot || fail 'library failed'
 	called 'session library rg40xxv vulkan instant'
 	absent restore-panel
+	[[ ! -e $ram/speaker.saved && ! -e $trial/../rg40xxv-speaker-v1 ]] || fail 'muted preference'
 	before 'lineout volume 0' 'session library'
 	before 'session library' 'lineout volume 31'
 	[[ ! -e $fixture/record/lowered ]] || fail 'gain not restored'
@@ -143,6 +152,36 @@ baseos_tests() {
 	before 'lineout volume 0' 'session listen'
 	before 'session listen' 'SPK off'
 	before 'SPK off' 'lineout volume 31'
+
+	baseos_fixture 'remember confirmed speaker level on TF2 after timeout'
+	echo listen >"$ram/request"
+	printf '\003\374' >"$fixture/record/remember"
+	cp "$fixture/record/remember" "$trial/../rg40xxv-speaker-v1"
+	touch "$fixture/record/timeout"
+	if boot; then fail 'lost timeout'; else rc=$?; fi
+	[[ $rc == 124 ]] || fail 'listen did not restore the TF2 preference'
+	printf '\004\373' | cmp - "$trial/../rg40xxv-speaker-v1" || fail 'speaker change lost'
+	[[ ! -e $fixture/record/lowered ]] || fail 'save skipped mixer recovery'
+
+	baseos_fixture 'failed staging must not restore stale loud gain'
+	echo listen >"$ram/request"
+	printf '\036\341' >"$fixture/record/remember"
+	cp "$fixture/record/remember" "$trial/../rg40xxv-speaker-v1"
+	touch "$fixture/record/stage-failed"
+	if boot; then fail 'ignored staging failure'; fi
+	[[ ! -e $trial/../rg40xxv-speaker-v1 ]] || fail 'stale loud gain retained'
+	grep -q 'speaker preference not saved' "$ram/log" || fail 'missing staging diagnostic'
+
+	baseos_fixture 'do not save during USB storage handoff'
+	echo listen >"$ram/request"
+	printf '\003\374' >"$fixture/record/remember"
+	cp "$fixture/record/remember" "$trial/../rg40xxv-speaker-v1"
+	touch "$fixture/record/storage"
+	ln -s /record/storage "$fixture/run/usb-storage-device"
+	if boot; then fail 'ignored blocked speaker save'; fi
+	called 'session listen'
+	cmp "$fixture/record/remember" "$trial/../rg40xxv-speaker-v1" || fail 'changed saved level'
+	grep -q 'speaker preference not saved' "$ram/log" || fail 'missing save diagnostic'
 
 	baseos_fixture 'unconfirmed volume setup'
 	echo library >"$ram/request"
