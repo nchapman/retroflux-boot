@@ -1,9 +1,9 @@
 # TrimUI Brick: stock firmware 1.1.1
 
-Evidence from **one Brick**: stock MainUI inspection, a temporary logging-only
-card hook and a [Retroflux Apps session](#retroflux-under-stock-apps). Stock
-startup continued normally after the probe. The packaged boot runner hasn't
-run on this device. Recheck the hook on other firmware versions.
+Evidence from **one Brick**: stock MainUI inspection, [Retroflux under
+Apps](#retroflux-under-stock-apps) and [standalone card trials](#standalone-card-trials).
+The packaged boot runner hasn't run on this device. Recheck the hook on other
+firmware versions.
 
 ## Where to enter and how to return
 
@@ -45,6 +45,9 @@ node and `axp2202-pek` power key were already present. `TRIMUI Player1`,
 `trimui_inputd`, `keymon`, `hardwareservice`, `trimui_osdd` and MainUI were
 absent at the hook and present after stock startup. We removed the probe,
 its log and the two empty directories it created. No internal firmware changed.
+A later 30-second probe confirmed that `S80adbd` provided a USB shell during
+our hook at 7.49 s uptime, before MainUI. That's a diagnostic path on this
+unit, not a recovery requirement.
 
 ## What a stock Apps launch inherits
 
@@ -102,7 +105,121 @@ shows side effects beyond handling Power:
   feedback; it isn't what applies the volume. Isolating Retroflux saves on
   the card does **not** isolate stock settings. Leave persistence to stock.
 
-## Why the early hook starts only the input helper
+## Standalone card trials
+
+Temporary `System/starts/retroflux.sh` hooks renamed themselves out of the
+`*.sh` set before each trial. They ran from RAM, used the isolated Apps
+payload (`--device`, GLES, Pulse core) and didn't run updates. The stock
+parent waited. We used the seven helpers above, not MainUI or a second Power
+handler. USB ADB worked during startup. These were **not packaged boots**:
+the hand-staged payload included `Cores/retroflux_pulse_libretro.so` and a
+Pulse test file, neither supplied by the boot ZIP. Each frontend run requested
+shutdown after exit and `sync`; a failed prerequisite returned to stock.
+
+1. **Helpers alone:** Pulse ran twice at 60.1 fps with no reported audio
+   underruns. The owner heard unexpectedly loud audio and saw the volume
+   overlay. `shmvar vol` reported 2, but digital volume read 0 instead of
+   stock 34. Shared settings alone don't establish safe playback.
+2. **Reapply the saved level:** after `keymon` initialized shared settings,
+   submitting that level to `hardwareservice` via `/tmp/system/set_volume`
+   restored digital volume. Headphone Volume still read 3 instead of 1 and
+   DAC Swap was on instead of off. The hook exited before launching, and
+   stock MainUI came up with both values corrected.
+3. **Restore the skipped stock initialization:** before starting `keymon`,
+   replay only `runtrimui.sh:209–210` in order: `tinymix set 9 1` (Headphone
+   Volume), then `tinymix set 1 0` (DAC Swap). Then reapply the saved level
+   through the service as above. All seven readings matched stock at **2/20**:
+   digital 34, DAC 160/160, headphone 1, swap off, Headphone and HpSpeaker
+   switches on, LINEOUT switch off. Retroflux presented its library. MENU at
+   the root exited with status 0, the device powered off and the next boot
+   returned to stock. This run didn't establish in-game loudness.
+   Unlike trial 2, trial 3 moved DHCP into the background. Retroflux launched
+   at 8.88 s uptime, association was observed at 11.33 s and DHCP completed
+   at 11.61 s. This **one-shot** client (`udhcpc -n -q`) exited on success.
+4. **Persistent DHCP:** kept networking in the background but switched to
+   `udhcpc -i wlan0 -b` for renewal. Retroflux passed the seven audio checks,
+   launched at 9.24 s and [connected without MainUI](#background-networking-trial).
+   Both launch times mark process startup, not the first frame.
+
+**MENU is not Power.** During play, tap and release MENU for the Retroflux
+pause menu; START belongs to the game. In the library, START opens settings
+and MENU goes back. At the root, MENU exits immediately. This led to two
+accidental shutdowns in standalone trials 1 and 3 (both logged exit 0).
+Consider a frontend confirmation at the root; don't intercept Power in boot.
+
+Keep this exception specific to the standalone hook. The trial checked the
+Brick model, version, `runtrimui.sh` SHA-256
+(`5fbe3751c227d4182f265b962aa8a41a9939afce91e0bfe26a980e3767c73c75`),
+closed playback PCM on `audiocodec` card 0 and both control names and types
+at their **tinymix indices** before writing. Check both commands and read
+back by name before playback; return to stock on failure. Never apply these
+indices under Apps or infer a volume curve from one test level. Leave mute,
+routing and saved settings to stock.
+
+### Who owns Wi-Fi and DHCP
+
+**Stock MainUI starts a background client, not a separate Wi-Fi manager.**
+On the stock boot after trial 3, `wifiswitch` was 1 and `hostapswitch` was 0.
+`wpa_supplicant -B …` and BusyBox `udhcpc -i wlan0` both inherited MainUI's
+`PWD=/usr/trimui/osd` and vendor library path. Both had been reparented to
+PID 1. The same DHCP client was still running more than six minutes into a
+7,200-second lease. `/usr/share/udhcpc/default.script` handles both `bound`
+and `renew` (address, routes and DNS). We didn't observe a renewal.
+
+- `S96wpa_supplicant` precedes the card hook and requests a procd instance
+  with an overlay config. On this stock boot `ubus` reported that instance
+  **not running**; the live supplicant had different arguments. `netifd`'s
+  DHCP interface was `eth0`, not `wlan0`. Don't infer ownership from init
+  order or PPID alone.
+- In MainUI (SHA-256 `a1287b384010222617b9375ab163f35db4149baa5c38751efd2c24c1f7067770`),
+  startup checks the Wi-Fi flag and for an existing supplicant (`0x4113f0`,
+  `0x411f9c`). If Wi-Fi is on and the process is missing, `switch2WpaMode`
+  resets the interface and starts both supplicant and background DHCP
+  (`0x4f97e8–0x4f982c`). Don't copy the reset or its process-wide kills.
+- MainUI also starts a detached `thread_wifi_monitor` (`0x411430–0x41148c`,
+  `0x51b26c`). `rx_get_wpa_msg` maps `COMPLETED` to 4 (`0x51b02c`). In
+  station mode `s_main_wifi_status_cb` checks for a missing `udhcpc` in
+  that state and starts `udhcpc -i wlan0 &` (`0x49fa60–0x49fb70`). This is
+  inside MainUI, not a monitor we inherit at the card hook. The check is
+  for a missing process, not a stale lease after switching networks.
+- The overlay's `wifi_turn_on` request goes to `hardwareservice`
+  (`0x401d14`, `0x401b3c–0x401bb0`). It tears down networking before starting
+  both processes. `keymon` has its own conditional restart on wake
+  (`0x402138`, `0x403704`, `0x404e08`). Don't toggle Wi-Fi just to get DHCP
+  or race these paths with a watchdog. `/etc/wifi/udhcpc_wlan0` isn't an
+  enabled rc entry and kills existing clients before running with `-q`.
+
+### Background networking trial
+
+Trial 4 borrowed the **background startup** pattern from NextUI's
+[launcher](https://github.com/LoveRetro/NextUI/blob/b6ec1343c0a2636ddaf2502fde52cff237c67377/skeleton/SYSTEM/tg5040/paks/MinUI.pak/launch.sh#L137-L145)
+and [Wi-Fi helper](https://github.com/LoveRetro/NextUI/blob/b6ec1343c0a2636ddaf2502fde52cff237c67377/skeleton/SYSTEM/tg5040/etc/wifi/wifi_init.sh#L23-L28),
+not its `/etc` writes, rfkill changes or stop path. This is provisional for standalone boot only.
+Leave Apps networking alone.
+
+- After the last fallback check, start a background worker. Read the stock
+  Wi-Fi preference and shared switches; proceed only in enabled station mode.
+  Leave an existing DHCP client or configured IPv4 address alone.
+- Reuse a running supplicant. If absent, request the verified stock
+  `/etc/init.d/wpa_supplicant start` with existing profiles. Check for a
+  responding `wlan0` control socket, not association. Recheck mode and
+  ownership, then start `udhcpc -i wlan0 -b` without `-n` or `-q`. The
+  **worker** is backgrounded: `-b` alone can wait through initial retries.
+- On this boot Retroflux launched at 9.24 s. The supplicant was absent;
+  the worker requested the native service at 9.52 s and started DHCP at
+  12.44 s. The stock script also tried to configure a nonexistent `br-lan`;
+  its error didn't prevent `wlan0` from working. By 16.03 s we saw one
+  procd-managed supplicant, one client and a 7,200-second lease. SSH worked
+  without MainUI. Both PIDs were unchanged at 37 s. This demonstrates initial
+  connectivity, not renewal or recovery.
+
+Revisit ownership when implementing settings writes. Don't change saved
+preferences or profiles at boot. Skipping DHCP when Wi-Fi is saved off does
+**not** enforce radio-off: our hook blocks `runtrimui.sh:121–126`. Before
+persistent boot, verify disabled mode, reuse of an existing supplicant, a
+late access point, renewal and reconnect over USB. Test wake separately.
+
+## Why the packaged hook starts only the input helper
 
 The fullscreen frontend needs a controller at initialization. On the running
 stock system:
@@ -135,7 +252,7 @@ not proof of correct button mappings or SDL access.
 | Libraries | `/lib/ld-linux-aarch64.so.1`, glibc 2.33, `/usr/trimui/lib/libSDL2-2.0.so.0` (2.30.8), `/usr/lib/libasound.so.2`. Both local release ELFs request this loader and GLIBC versions through 2.28; the named dependencies are present. This is not a loader test on stock. |
 | Video | `fb0` mode 1024×768 at 60 Hz, 32 bpp. `1024,16384` is the **virtual** size. `pvrsrvkm` and `dc_sunxi` loaded; MainUI mapped PowerVR WSEGL, EGL and GLESv2 and held `/dev/dri/renderD128` and `/dev/disp`. Don't assume Mali or a KMS connector. |
 | Audio | ALSA card `audiocodec`; MainUI held the playback PCM and control device. The early hook precedes the stock mixer commands. |
-| Power | `ondemand` governor, frequencies 408–2000 MHz; AXP2202 battery and USB power supplies, `freeze` and `mem` sleep states. `/sbin/poweroff` is BusyBox. The init shutdown sequence includes `K99umount`. One stock Apps suspend verified below; no register access or shutdown test. |
+| Power | `ondemand` governor, frequencies 408–2000 MHz; AXP2202 battery and USB power supplies, `freeze` and `mem` sleep states. `/sbin/poweroff` is BusyBox. The init shutdown sequence includes `K99umount`. One stock Apps suspend verified below; normal exit powered off in the standalone trials. No forced shutdown test. |
 
 ### Vulkan device creation (no presentation)
 
@@ -162,9 +279,10 @@ the loader didn't export it directly.
 **Power triggered real `mem` suspend and wake with Retroflux under stock
 Apps.** Unlike the [RG40XX V](rg40xxv.md#open-power-during-an-apps-session),
 the Brick didn't need a direct kernel request for this test. Don't add a
-second Power handler to the Apps launcher. The [early card hook](#what-ran-at-the-card-hook)
-runs **before** stock `keymon` starts, so the same behavior isn't guaranteed
-there.
+second Power handler to either launch path. The temporary standalone hooks
+started stock `keymon` themselves. **Standalone suspend and wake remain
+untested.** Neither the short Apps suspend nor a dark LCD establishes
+long-term battery drain.
 
 With stock MainUI running, both `keymon` and MainUI held `axp2202-pek`
 (`event1` on this boot, advertising only `KEY_POWER`, code 116). `trimui_osdd`
@@ -192,6 +310,10 @@ power helper. This was **not** a boot-hook or `--device` trial.
 - The Game Boy session log recorded one stall and three audio xruns, with no
   underruns, drops or timeouts. The log doesn't timestamp the xruns, so we
   can't attribute them to wake. Audible recovery remains unconfirmed.
+
+In a separate isolated fullscreen `--device` Apps run, Pulse used shared
+GLES at about 60 fps. Retroflux exited with status 0 and MainUI returned.
+This established a normal launch and return, not sleep or save recovery.
 
 ### Stock `keymon`: screen off first, kernel suspend later
 
@@ -250,21 +372,24 @@ then launches its own `keymon.elf`. Its [common sleep path](https://github.com/l
 calls `PWR_fauxSleep`; the [Brick backlight code](https://github.com/lessui-hq/LessUI/blob/0a55d5c1f1235572426329d68437fb7da944d24b/workspace/tg5040/platform/platform.c#L328-L338)
 sets brightness to zero. Neither establishes a need to emulate sleep.
 
-### Next Apps checks, not yet run
+### Next attended power checks
 
-1. With permission, observe a manual launch while Retroflux is still open.
-   Check its parent, helper PIDs, input readers and sleep flags. Verify clean
-   MENU exit at the library root and return to MainUI. Repeat with an isolated
-   fullscreen `--device` build before drawing conclusions about boot.
+Run these checks separately for standalone and stock Apps, using fullscreen
+`--device`. The previous `--local` result isn't a substitute for either.
+
+1. **Baseline:** with a game running, record charging state, boot ID, kernel
+   suspend counters, frontend and helper PIDs, input readers, sleep flags and
+   active PCM. Confirm the game is audible at a safe level before testing.
 2. **Screen off only:** in a separate attended test, compare a visible game
    timer or repeatable animation before and after a few seconds dark. Check
    for no new kernel suspend. Did play continue while controls were unavailable?
    The frontend pauses on SDL focus loss; we don't know whether that occurs.
-3. **Real sleep:** separately allow 20–30 seconds dark. Keep Retroflux open
-   across both snapshots. Record charging state, boot ID, frontend and helper
-   PIDs, active PCM and suspend counters. Require kernel `mem` entry, duration
-   and resume. Check video, audible playback, controls, volume and no immediate
-   re-sleep. A dark screen or SSH loss alone doesn't count.
+3. **Real sleep:** separately allow 20–30 seconds dark after a short tap,
+   then tap to wake. Keep Retroflux open and compare against the baseline.
+   Require a new successful suspend, kernel `mem` entry, duration and resume
+   without a reboot. Check video, audible playback, controls, volume, Wi-Fi
+   recovery and no immediate re-sleep. A dropped USB or SSH connection
+   alone doesn't count.
 
 Use isolated saves, never during a write. Each power test requires separate
 approval. Stop on failed wake or unexpected shutdown; don't test long holds
@@ -280,8 +405,9 @@ or deliberately discharge the battery.
    on a cold boot. The logging probe only tested entry and return to stock.
 3. Check first presentation, buttons, sound at safe volume, power key, battery
    protection and thermal behavior.
-4. Verify Quit actually powers off, removal restores stock and a failed update
-   recovers. Don't substitute raw PMIC writes for a failed shutdown test.
+4. With the packaged hook, verify Quit powers off, removal restores stock and
+   a failed update recovers. Don't substitute raw PMIC writes for a failed
+   shutdown test.
 
 `mise run check` exercises the hook and failure paths in Bubblewrap with
 read-only mock firmware. `mise run docker:test` uses the observed library

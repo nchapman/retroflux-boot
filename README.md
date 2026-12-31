@@ -2,11 +2,11 @@
 
 Retroflux Boot (`retroflux-boot`) launches **Retroflux Handheld** on stock Linux and handles updates and recovery. The frontend (`retroflux-handheld`) lives in the [Retroflux workspace](https://github.com/nchapman/retroflux). **shui** draws messages, progress bars and menus using the same UI library as the frontend.
 
-**Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot paths are tested on simulated cards, not on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
+**Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot packages have been tested on simulated cards, not installed on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
 The [Miyoo Mini and Mini Plus scaffold](docs/miyoo.md) uses the `miyoo` family and the separate ARMv7 `retroflux-miyoo` build. It simulates the Mini Plus firmware's `.tmp_update/runtime.sh` handoff. **Do not extract it onto a card:** it can overwrite Onion or bypass LessUI, and there's no verified fallback. Run `mise run boot:busybox -- miyoo` to try the packaged script in isolation.
 
-The [Brick firmware audit](docs/brick.md) explains the stock 1.1.1 startup hook and the hardware checks still needed. The new package uses `System/starts/retroflux.sh` on the card. It does not replace `runtrimui.sh` or create a `trimui/` application tree. The hook runs before several vendor services, including the virtual controller, so a successful stock boot is not proof that Retroflux will work there.
+On one Brick running stock 1.1.1, [temporary card hooks](docs/brick.md#standalone-card-trials) launched Retroflux directly and tested fallback to stock. They used `System/starts/retroflux.sh` without replacing `runtrimui.sh` or creating a `trimui/` application tree. The packaged hook handles controller readiness but doesn't yet reproduce the trials' audio, power and networking setup. [Standalone suspend and resume](docs/brick.md#power-and-suspend-investigation) remain unverified.
 
 The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Game Boy library and returns to the vendor menu without changing startup.
 
@@ -14,7 +14,7 @@ The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package
 
 Use Linux with [mise](https://mise.jdx.dev/) (CI uses 2026.12.12), a C toolchain, SDL2 development files, pkg-config, rsync, BusyBox and Bubblewrap with unprivileged user namespaces.
 
-Keep `retroflux/` and `retroflux-boot/` side by side: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. [CI](.github/workflows/check.yml) pins a revision for `shui` and tests with stub payloads. To build a real package, use a sibling checkout with `apps/retroflux-handheld/` and `docs/handheld.md`.
+Keep `retroflux/` and `retroflux-boot/` side by side: `shui` uses `../retroflux/crates/retroflux-ui` and its Inter Tight font. For `mise run check`, use the sibling revision pinned in [CI](.github/workflows/check.yml), which tests with stub payloads. Newer `retroflux-ui` revisions that replaced Inter Tight with Geist aren't compatible with this `shui` build. A real package also needs a compatible `retroflux-handheld` payload (see below).
 
 Review `mise.toml` before trusting this checkout, especially after moving it to a new path.
 

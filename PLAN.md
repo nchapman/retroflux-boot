@@ -10,8 +10,9 @@ binary and depends on `retroflux-ui`; the frontend doesn't manage updates.
 references are the [TrimUI Brick](docs/brick.md) and [Anbernic RG40XX V](docs/rg40xxv.md).
 Boot packages target the Brick (`tg5040`) and **RG35XX Plus**
 (`rg35xxplus`), not the V. [Miyoo Mini and Mini Plus](docs/miyoo.md)
-share a simulation-only `miyoo` scaffold. Only a Brick logging probe has
-run at boot; no package is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
+share a simulation-only `miyoo` scaffold. On one Brick, four temporary card
+hooks tested direct boot and fallback without installing a package. No package
+is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
 
 ## 1. Shape
 
@@ -32,9 +33,9 @@ controls, sound, power handling or save integrity.
 
 | Session | What stock provides | What Retroflux Boot should own |
 | --- | --- | --- |
-| [Brick Apps](docs/brick.md#what-a-stock-apps-launch-inherits) | Vendor input, `keymon`, settings and overlay survive the menu handoff. Power reached `mem` in the existing `--local` trial. | Isolated `--device` launch and return. No second input or Power service. |
+| [Brick Apps](docs/brick.md#retroflux-under-stock-apps) | Power reached `mem` under `--local`. A separate fullscreen `--device` run played Pulse and returned to MainUI. | Inherit vendor input, `keymon`, settings and overlay. No second input or Power service. |
 | [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
-| [Brick boot](docs/brick.md#what-ran-at-the-card-hook) | Hardware nodes, but the synchronous hook blocks later initialization. | Currently only waits for the virtual controller or starts `trimui_inputd`. **Not a complete session.** Resolve §10 before shipping. |
+| [Brick boot](docs/brick.md#standalone-card-trials) | A one-shot hook ran the frontend with stock helpers and matched stock audio settings on 1.1.1. | The packaged hook still handles only the virtual controller. Resolve §10 before shipping. |
 | [Mini Plus stock Apps](docs/miyoo.md#next-target-stock-apps-on-the-mini-plus) | Firmware has a post-menu command path with stock keymon and audio setup. Not tested under the native menu. | First choice: observe an ordinary Apps launch, then reuse native SDL and MI_GFX. No replacement helpers or startup hook. |
 | [Miyoo boot](docs/miyoo.md) | Observed Mini Plus firmware calling Onion’s `runtime.sh`, before stock UI setup. The Mini and standalone sessions remain unverified. | Simulate the runtime on an empty fixture. No installer, stock fallback, shui or update trials. |
 | Anbernic boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
@@ -54,9 +55,15 @@ Rules:
   boot directory names, package IDs and on-card paths stable.
 - **Retroflux knows only its environment and first presentation** (§9).
 - **Keep hardware tuning out of boot.** No direct CPU, GPIO, mixer,
-  radio, module, framebuffer or PMIC tuning. Don't start services just because
-  they appear in a process list, or kill processes by name. Require a known
-  owner for each action in each launch mode.
+  radio, module, framebuffer or PMIC tuning. Prefer native services. Where an
+  early hook skips required stock initialization, allow the exact verified
+  [Brick 1.1.1 mixer sequence](docs/brick.md#standalone-card-trials) before
+  playback. Check the firmware and controls first, verify the result and
+  return to stock on mismatch. Leave user volume and persistence to stock.
+- **Wait only for session prerequisites.** Never gate launch on Wi-Fi,
+  association or DHCP. Don't start services just because they appear in a
+  process list, or kill processes by name. Require a known owner for each
+  action in each launch mode.
 
 ## 2. What LessUI taught us (kept / dropped)
 
@@ -254,9 +261,10 @@ build synchronization with the stock UI or require users to launch it.
 The current [Retroflux Device](docs/device.md) providers are one-shot proxies
 to the running OS. The Brick and RG40XX V providers describe available controls and
 read back native state. The optional Apps trial uses shui for Bluetooth before
-launching the frontend. The frontend will own in-session device screens;
-boot doesn't apply settings or start a service. Keep physical device controls
-separate from frontend preferences and game mappings. No Miyoo provider yet.
+launching the frontend. The frontend will own in-session device screens.
+Standalone boot can restore skipped stock prerequisites (§1), not manage
+user preferences. Keep physical device controls separate from frontend
+preferences and game mappings. No Miyoo provider yet.
 
 ### Device settings rollout — Brick and RG40XX V
 
@@ -276,8 +284,10 @@ what exists today; the work below is planned unless marked verified.
 | Time zone | Not implemented | Not implemented | Searchable region/city selection and local time preview |
 | Device information | Battery and charging state verified | Battery and charging state verified | Read-only model, firmware, Retroflux version and battery |
 
-Wi-Fi status reads work on both. Wi-Fi, brightness, volume and LED writes
-have only been simulated. Bluetooth pairing, audible output and reconnect
+Wi-Fi status reads work on both. Provider writes for Wi-Fi, brightness,
+volume and LEDs have only been simulated. The standalone Brick trial separately
+reapplied the saved volume through `hardwareservice`; it didn't test changing
+levels through the provider. Bluetooth pairing, audible output and reconnect
 still need real accessories. Don't equate a discovered controller with working
 in-game input. No codec, RGB effect, mixer, clock-speed or power-policy editor.
 
@@ -417,16 +427,17 @@ changes, power tests or installs are implied by this plan.
 1. **Verify a full Apps session.** Observe a manual launch, game, Quit Game,
    MENU at the library root and a working stock menu afterwards. Check clean
    exit before any deadline, helper lifetimes, save reload and no leftover
-   processes. On Brick compare the existing `--local` run with a separate
-   fullscreen `--device` trial. On the V keep the [trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package)
+   processes. On Brick the fullscreen Apps round trip worked; still check
+   save reload and helper lifetimes. On the V keep the [trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package)
    unchanged: status 124 verified timeout, not Quit. On the Mini Plus,
    establish the [stock Apps contract](docs/miyoo.md#next-target-stock-apps-on-the-mini-plus)
    before considering an early runtime. Treat rendering, audio buffering and
    storage as separate choices, not properties of a custom firmware.
 2. **Separate power policy from gameplay.** On Brick distinguish [LCD off
-   from real suspend](docs/brick.md#next-apps-checks-not-yet-run). If gameplay
-   advances in the dark, investigate a pause/resume signal to the shared host,
-   not a second suspend request. On the V, [direct `mem` worked](docs/rg40xxv.md#manual-suspend-during-gameplay)
+   from real suspend](docs/brick.md#next-attended-power-checks) in separate
+   fullscreen Apps and standalone trials. Keep stock `keymon` as the sole
+   Power handler. If gameplay advances in the dark, investigate a pause/resume
+   signal to the shared host, not a second suspend request. On the V, [direct `mem` worked](docs/rg40xxv.md#manual-suspend-during-gameplay)
    but taps did nothing in both tested apps. Check for a vendor-supported
    trigger first. Only consider a V-only, session-scoped observer if it can
    coexist with the helper's hold and low-voltage shutdown. Our own release
@@ -435,9 +446,13 @@ changes, power tests or installs are implied by this plan.
 3. **Decide whether boot is viable.** Prefer an entry after stock setup if
    one can be verified without replacing firmware. Otherwise, on Brick map
    every skipped step to a safe prerequisite or an explicit limitation.
-   Evaluate stock `keymon` with `trimui_inputd` first, not a clone of
-   `runtrimui.sh`. Account for settings, warning display and its dependencies,
-   mixer readiness, radios, thermal protection and shutdown during updates.
+   Build on the [one-shot trials](docs/brick.md#standalone-card-trials), not
+   a clone of `runtrimui.sh`. Check audio across saved levels. For now,
+   [start networking in the background](docs/brick.md#background-networking-trial)
+   using stock services and read-only preferences. Revisit ownership with
+   settings writes; verify saved Wi-Fi off, late association and lease renewal.
+   Account for settings, warning display and its dependencies, thermal
+   protection and shutdown during updates.
    On the V resolve MCU and volume-helper ownership outside `.next`, use
    `/run` for private RAM files and verify fallback to the original binary.
    If essential policy can't be preserved, keep that device Apps-only.

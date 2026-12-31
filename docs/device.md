@@ -136,7 +136,11 @@ for `/usr/bin/python3` (Ubuntu: `build-essential libglib2.0-dev dbus python3-gi`
   `0x401e70`/`0x401f14` (maxima 20 and 10), LED levels at
   `0x4021ac`/`0x4022a8`/`0x402330` (top, shoulders, Fn; maximum 10)
   and lighting enable at `0x40243c`. Association uses `wpa_cli` on `wlan0`;
-  status may be unavailable when the supplicant is stopped.
+  status may be unavailable when the supplicant is stopped. The native
+  Wi-Fi toggle resets networking; don't use it just to obtain a lease.
+  [Standalone startup](brick.md#background-networking-trial) reads existing
+  preferences and requests missing services in the background. Revisit the
+  handoff to live controls when testing provider writes.
 - **[RG40XX V](rg40xxv.md).** NetworkManager's `nmcli` provides Wi-Fi device
   status and a radio toggle when networking is enabled. Don't turn global
   networking on or off, modify the menu's binary settings, or assume the MCU
@@ -144,7 +148,10 @@ for `/usr/bin/python3` (Ubuntu: `build-essential libglib2.0-dev dbus python3-gi`
 - **Both.** Read capacity and status from the `axp2202-battery` power supply.
   The composed scripts returned `describe`, `get wifi.enabled`, `wifi status`
   and `battery status` on both devices over SSH. Outside the Bluetooth
-  enable test above, no live settings writes were tested.
+  enable test above, no live **provider** writes were tested. A separate
+  [Brick boot trial](brick.md#standalone-card-trials) reapplied the saved
+  volume through the stock service and verified the resulting mixer state.
+  Its two stock mixer initialization commands are not provider operations.
   Shared-state readback does not establish a physical effect or persistence
   after a menu transition or reboot. Confirm these separately in an attended
   Apps session before relying on changes.
