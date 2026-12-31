@@ -2,7 +2,9 @@
 
 **Proposal, not shipped.** This is the target architecture for Linux handhelds.
 [Protocol v1](device.md) and the [launch contract](../PLAN.md#6-environment-contract-exported-before-launchsh)
-are what exist today. The [Brick trials](brick.md#standalone-card-trials)
+are the existing package interfaces. The [BaseOS battery trial](#read-only-battery-trial)
+exercises a first, read-only part of the separate session protocol.
+The [Brick trials](brick.md#standalone-card-trials)
 are evidence for the design, not a new installer.
 
 **Own the experience. Reuse good mechanisms.** Study stock firmware to learn
@@ -163,7 +165,7 @@ the same protocol without taking over delegated controls or shutdown.
    `--device`, the model, presence of a readiness marker or a process list.
 2. The launcher selects `apps` or `standalone` and the runtime checks the
    packaged profile against actual hardware and mode before enabling writes.
-   Pass the client private inherited pipe descriptors, separate from standard
+   Pass the client a private inherited stream, separate from standard
    streams and logs. Only the intended peers retain the endpoints. No PATH
    lookup, shell evaluation or listening socket. Handheld never discovers or
    spawns a supervisor. Without a session, existing direct launches use the
@@ -212,6 +214,36 @@ shell loop. `shui` stays a one-shot boot UI, never the event broker.
   protection. Verify independent protection through updates, crashes and
   teardown or refuse standalone support. Never start a second UI over a
   running game.
+
+### Read-only battery trial
+
+The [BaseOS trial](baseos.md#live-trial-on-172) uses a connected Unix stream
+pair: the semantics of two pipes with a single inherited endpoint and no
+filesystem entry or listener. `RETROFLUX_SESSION_FD` is the decimal descriptor
+number (>2) given exclusively to `retroflux-handheld --device`. Only that
+endpoint crosses exec. The host restores close-on-exec before SDL startup.
+The supervisor serves the peer on a worker after spawning Handheld; waiting
+on device I/O never owns the child deadline or exit status.
+
+One outstanding request, UTF-8 JSON, at most **256 bytes including LF** per
+line. This is session version 1, **not** [the shell CLI](device.md). The
+[fixture](../session/tests/fixtures/battery-v1.jsonl) contains one request
+followed by the two possible reply shapes (only one reply per request):
+
+```jsonl
+{"v":1,"get":"battery"}
+{"v":1,"battery":{"percent":73,"charging":true}}
+{"v":1,"battery":null}
+```
+
+Each request samples the [BaseOS battery](../session/src/battery.rs) anew.
+`percent` is an integer from 0 through 100. `charging` means the battery
+reports Charging, not just that a USB cable is attached. Absent hardware,
+invalid levels and unknown status return `null`; the next request can retry.
+Ignore additional fields. An unsupported version or request, bad framing or
+lost peer ends the exchange, not the frontend. There are no deltas, commands,
+notifications, writes or power authority. Do not extend this polling path to
+handle time-sensitive events; those still require the negotiated session above.
 
 ## What changes in Retroflux
 

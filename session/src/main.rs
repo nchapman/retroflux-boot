@@ -1,7 +1,12 @@
 //! One Linux frontend, with a hard deadline for disposable trial data only.
 
+mod battery;
+mod protocol;
+
 use std::{
     env, io,
+    os::fd::{AsRawFd, RawFd},
+    os::unix::net::UnixStream,
     os::unix::process::{CommandExt, ExitStatusExt},
     process::{Child, Command, ExitCode},
     ptr,
@@ -52,13 +57,29 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
         libc::alarm(seconds);
         set
     };
-    let mut child = match launch(probe, signals) {
+    let (server, client) = UnixStream::pair()?;
+    let fd = client.as_raw_fd();
+    // SAFETY: still single-threaded; no environment references are live.
+    // Our pre_exec calls execv directly, before Command applies any env edits.
+    unsafe { env::set_var("RETROFLUX_SESSION_FD", fd.to_string()) };
+    let mut child = match launch(probe, signals, fd) {
         Ok(child) => child,
         Err(error) => {
             eprintln!("session: cannot launch frontend: {error}");
             return Ok(126);
         }
     };
+
+    drop(client);
+    // Spawn after fork with the supervision signals still blocked. This
+    // optional worker owns only the socket and read-only battery samples;
+    // a stuck provider must never delay child reaping or the trial deadline.
+    if let Err(error) = std::thread::Builder::new()
+        .name("device-status".into())
+        .spawn(move || protocol::serve(server, battery::baseos))
+    {
+        eprintln!("session: status unavailable: {error}");
+    }
 
     loop {
         let mut signal = 0;
@@ -95,7 +116,7 @@ fn terminate(child: &mut Child) -> io::Result<()> {
     Ok(())
 }
 
-fn launch(probe: bool, signals: libc::sigset_t) -> io::Result<Child> {
+fn launch(probe: bool, signals: libc::sigset_t, fd: RawFd) -> io::Result<Child> {
     let parent = std::process::id();
     let path = c"./retroflux-handheld";
     let mut command = Command::new(path.to_str().unwrap());
@@ -112,6 +133,11 @@ fn launch(probe: bool, signals: libc::sigset_t) -> io::Result<Child> {
                 return Err(io::Error::from_raw_os_error(libc::ESRCH));
             }
             if libc::sigprocmask(libc::SIG_UNBLOCK, &signals, ptr::null_mut()) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            // Only the client endpoint crosses exec; the parent still
+            // owns it until spawn returns. F_SETFD takes an integer.
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
                 return Err(io::Error::last_os_error());
             }
             // Command normally uses execvp, which can run malformed files

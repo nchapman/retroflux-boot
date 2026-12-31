@@ -85,7 +85,7 @@ Do not use the hard-deadline supervisor with real games or saves.
 
 ### Host staging
 
-Build Handheld separately at `9509497` on `handheld/baseos` using the V
+Build Handheld separately at `ee78ec7` on `handheld/baseos` using the V
 runtime libraries for linking and `mise run handheld:build -- rg40xxv`.
 The trial sets `RETROFLUX_RENDERER=vulkan` (hardware Vulkan first, GLES
 fallback) and `RETROFLUX_GAME_TRANSITION=instant` for both the library and
@@ -145,6 +145,23 @@ stage; don't deploy a partial tree or reuse its path.
   remains, PCM closed and mixer restored before clearing trial artifacts or
   arming another request. Init returns to the missing-frontend splash.
 
+### Battery status
+
+The [trial supervisor](architecture.md#read-only-battery-trial) now supplies
+read-only status to the existing library and pause indicators. The host
+requests a fresh snapshot off the UI thread; only the supervisor knows the
+BaseOS `axp2202-battery` path. It reads `uevent`, never writes to the PMIC
+and doesn't implement a safety service. A missing reading hides the icon.
+Unsupervised launches retain Handheld's ordinary Linux battery discovery.
+
+On a live Vulkan library trial, the client logged 90% charging, then 91%
+charging on its next idle refresh about a minute later. Both matched sysfs.
+The active framebuffer page showed the battery and charging mark. The 90 s
+trial deadline still returned 124. A separate muted Pulse probe logged 91%
+charging, passed pause, preview and load, restored the library and exited 0.
+The probe doesn't verify pause header pixels. Discharge and unplug behavior
+on the physical V remain untested; the USB cable also carries ADB.
+
 ### What the hardware showed
 
 | Test | Observed |
@@ -196,7 +213,7 @@ on the playback worker and reported them after play. Same V, muted real PCM,
   continues. Three messages on both short and long runs, including Instant,
   not one per frame. Requesting mailbox via Mesa didn't remove the gap.
 
-**Current TF2 trial (Handheld `9509497`):** With Instant selected by the
+**Vulkan TF2 trial (Handheld `9509497`):** With Instant selected by the
 launcher, the one-shot muted probe opened the Vulkan library on Mali-G31
 PanVK (`VK_KHR_display`, 640×480), negotiated native Vulkan for Pulse and
 restored the Vulkan library. It reported 180 game presentations, 58.5 fps,

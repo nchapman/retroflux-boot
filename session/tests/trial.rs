@@ -69,6 +69,37 @@ fn fixed_modes_and_child_status() {
 }
 
 #[test]
+fn private_session_stream_survives_exec_and_is_not_a_standard_stream() {
+    let trial = Trial::new("battery");
+    trial.install(
+        r#"#!/usr/bin/env python3
+import json, os, socket
+fd = int(os.environ["RETROFLUX_SESSION_FD"])
+assert fd > 2
+with socket.socket(fileno=fd) as peer:
+    peer.settimeout(3)
+    peer.sendall(b'{"v":1,"get":"battery"}\n')
+    line = peer.makefile('rb').readline(256)
+    assert line.endswith(b'\n')
+    snapshot = json.loads(line)
+    assert snapshot["v"] == 1 and "battery" in snapshot
+print("done")
+"#,
+    );
+    for mode in ["probe", "library"] {
+        let output = trial
+            .session()
+            .env("PATH", env::var_os("PATH").unwrap())
+            .env("RETROFLUX_SESSION_FD", "1")
+            .arg(mode)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"done\n");
+    }
+}
+
+#[test]
 fn launch_failure_never_falls_back_to_shell() {
     let trial = Trial::new("launch");
     for script in [None, Some("echo unexpected; exit 0\n")] {
