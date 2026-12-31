@@ -68,7 +68,12 @@ fi
 read -r request <"$HOME/request"
 if [ -e "$HOME/power" ]; then
     read -r expected <"$HOME/power"
-    [ "$request" = library ] && [ "$RETROFLUX_TRIAL_POWER" = "$expected" ] || exit 1
+    [ "$RETROFLUX_TRIAL_POWER" = "$expected" ] || exit 1
+    if [ "$request" = listen ]; then
+        [ "$expected" = live ] || exit 1
+        printf '\006\371' | cmp - "$HOME/speaker.saved"
+        printf '\010\367' >"$HOME/speaker.changed"
+    fi
 else
     [ -z "${RETROFLUX_TRIAL_POWER+x}" ] || exit 1
 fi
@@ -161,6 +166,15 @@ baseos_tests() {
 	echo button >"$ram/power"
 	boot || fail 'button trial not passed to supervisor'
 	called 'session library'
+	absent poweroff
+
+	baseos_fixture 'live interactive speaker trial starts low and leaves the preference alone'
+	echo listen >"$ram/request"
+	echo live >"$ram/power"
+	printf '\036\341' >"$trial/../rg40xxv-speaker-v1"
+	boot || fail 'live mode not passed to supervisor'
+	called 'session listen'
+	printf '\036\341' | cmp - "$trial/../rg40xxv-speaker-v1" || fail 'live trial changed preference'
 	absent poweroff
 
 	baseos_fixture 'no button trial with sound'

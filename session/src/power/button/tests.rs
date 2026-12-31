@@ -23,7 +23,7 @@ impl Trial {
         let (light, lit) = mpsc::channel();
         peer.set_read_timeout(Some(WAIT)).unwrap();
         let task = thread::spawn(move || {
-            handshake(&mut stream)?;
+            handshake(&mut stream, false)?;
             let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
                 input.read_exact(&mut [0])?;
                 Ok(true)
@@ -129,6 +129,60 @@ fn missing_save_busy_and_stale_tickets_never_deepen_or_resume() {
         trial.peer.write_all(response.as_bytes()).unwrap();
         trial.finish("cancel");
     }
+}
+
+#[test]
+fn live_standby_waits_for_input_then_rearms_for_another_cycle() {
+    let (mut stream, mut peer) = UnixStream::pair().unwrap();
+    let (mut input, mut tap) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(WAIT)).unwrap();
+    let (light, lit) = mpsc::channel();
+    let (ready, rearmed) = mpsc::channel();
+    let task = thread::spawn(move || {
+        handshake(&mut stream, true)?;
+        let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
+            input.read_exact(&mut [0])?;
+            Ok(true)
+        })?;
+        watch.heartbeat = Some(SHORT);
+        for grace in [Duration::ZERO, WAIT] {
+            watch.wait_tap(|| Ok(()))?;
+            watch.cycle(Instant::now(), grace, WAIT, || {
+                light.send(()).unwrap();
+                Ok(())
+            })?;
+            watch.rearm()?;
+            ready.send(()).unwrap();
+        }
+        io::Result::Ok(())
+    });
+    let mut reader = BufReader::new(peer.try_clone().unwrap());
+    for (index, line) in include_str!("../../../tests/fixtures/power-live-v1.jsonl")
+        .split_inclusive('\n')
+        .enumerate()
+    {
+        if index == 10 {
+            assert!(lit.try_recv().is_err());
+        }
+        if matches!(index, 4 | 10 | 14) {
+            tap.write_all(&[1]).unwrap();
+        }
+        if index % 2 == 0 {
+            peer.write_all(line.as_bytes()).unwrap();
+            if index == 12 {
+                rearmed.recv_timeout(WAIT).unwrap();
+                tap.write_all(&[1]).unwrap();
+            }
+        } else {
+            let mut actual = String::new();
+            reader.read_line(&mut actual).unwrap();
+            assert_eq!(actual, line);
+            if matches!(index, 11 | 15) {
+                lit.recv_timeout(WAIT).unwrap();
+            }
+        }
+    }
+    task.join().unwrap().unwrap();
 }
 
 #[test]

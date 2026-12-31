@@ -1,4 +1,4 @@
-//! One bounded lifecycle trial. Never request kernel sleep or OS shutdown.
+//! Supervised lifecycle trials. Never request kernel sleep or OS shutdown.
 mod button;
 mod key;
 use serde::Deserialize;
@@ -24,11 +24,8 @@ struct Message {
 
 impl Trial {
     pub fn parse(value: &OsStr) -> io::Result<Self> {
-        if value == "button" {
-            return Ok(Self {
-                reason: "button",
-                seconds: 0,
-            });
+        if let Some(reason) = ["button", "live"].into_iter().find(|&name| value == name) {
+            return Ok(Self { reason, seconds: 0 });
         }
         let invalid = || io::Error::new(ErrorKind::InvalidInput, "invalid RETROFLUX_TRIAL_POWER");
         let (reason, delay) = value
@@ -47,12 +44,16 @@ impl Trial {
     }
 
     pub fn physical(&self) -> bool {
-        self.reason == "button"
+        self.reason == "button" || self.live()
+    }
+
+    pub fn live(&self) -> bool {
+        self.reason == "live"
     }
 
     pub fn serve(self, mut stream: UnixStream) {
         if self.physical() {
-            if let Err(error) = button::serve(&mut stream) {
+            if let Err(error) = button::serve(&mut stream, self.live()) {
                 eprintln!("session: button trial aborted: {error}");
             }
             return;
@@ -194,7 +195,7 @@ mod tests {
 
     #[test]
     fn strict_selection() {
-        for value in ["tap:1", "hold:60", "idle:5", "button"] {
+        for value in ["tap:1", "hold:60", "idle:5", "button", "live"] {
             assert!(Trial::parse(value.as_ref()).is_ok());
         }
         for value in [

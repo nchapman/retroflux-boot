@@ -225,6 +225,22 @@ All three exited 0 with SRAM and auto state in RAM, startup backlight and
 mixer restored, and unchanged TF1 writes and kernel suspend counters.
 These runs don't verify a human button cycle or audible output.
 
+### Interactive Power and sound
+
+For an attended session put `live` in the same RAM power file. Use
+`listen` for the built-in speaker or `library` for silence. Keep headphones
+and HDMI disconnected throughout. Live listening starts low (6 of 30),
+allows normal volume adjustments and leaves the saved preference alone.
+The simulated and one-cycle trials still require mute.
+
+Tap Power to pause and blank the LCD; tap again to wake. There is no
+deadline to press either time. After five seconds and a successful save,
+the game releases audio but stays resident. Normal wake restores prior
+play or manual pause, then rearms the button. Keep the device attended:
+the **CPU stays awake**, and the backlight is not a power indicator.
+[Watchdog heartbeats](architecture.md#power-is-a-negotiated-transition)
+cover the responsive session, not a hung frontend or lost input device.
+
 ### Battery status
 
 The [trial supervisor](architecture.md#read-only-battery-trial) now supplies

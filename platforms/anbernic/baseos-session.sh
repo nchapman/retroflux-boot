@@ -19,10 +19,13 @@ library | listen | probe | speaker) ;;
 *) exit 1 ;;
 esac
 
-# A separate, disposable lifecycle request. Never combine with sound.
+# Only the attended live session may combine Power and the speaker.
 if [ -e "$ram/power" ]; then
-	[ "$mode" = library ] || exit 1
 	read -r RETROFLUX_TRIAL_POWER <"$ram/power" || exit 1
+	case "$mode:$RETROFLUX_TRIAL_POWER" in
+	library:* | listen:live) ;;
+	*) exit 1 ;;
+	esac
 	export RETROFLUX_TRIAL_POWER
 fi
 
@@ -59,7 +62,10 @@ listen)
 	scale=1.0
 	# Empty means unchanged. The supervisor removes it on staging failure.
 	: >"$ram/speaker.changed"
-	if [ -f "$preference" ]; then
+	if [ "${RETROFLUX_TRIAL_POWER-}" = live ]; then
+		# Start at step 6/30, never inherit a possibly loud setting.
+		printf '\006\371' >"$ram/speaker.saved"
+	elif [ -f "$preference" ]; then
 		# Bound even a damaged preference. The supervisor validates the record.
 		dd if="$preference" of="$ram/speaker.saved" bs=1 count=3 2>/dev/null
 	fi
@@ -147,7 +153,7 @@ finish() {
 		echo 'Retroflux: panel restoration failed' >&2
 		status=1
 	fi
-	if [ "$mode" = listen ] && ! save_volume; then
+	if [ "$mode" = listen ] && [ "${RETROFLUX_TRIAL_POWER-}" != live ] && ! save_volume; then
 		echo 'Retroflux: speaker preference not saved' >&2
 		status=1
 	fi

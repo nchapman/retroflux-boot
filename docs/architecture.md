@@ -449,6 +449,16 @@ barrier and one for the second; a late result cannot override cancellation.
 The independent launcher can recover a leased blackout after supervisor
 death just as it can recover a brightness adjustment.
 
+[Live Power](../session/tests/fixtures/power-live-v1.jsonl) is separately
+negotiated by `watch-live`. It retains the save, audio release and recovery
+deadlines during preparation. Once prepared, wait for a tap instead of
+cancelling on a timer. Each `listening` after restoration advances the
+ticket, starting at 1. While waiting for either tap, a 25-second
+`heartbeat` asks for another `listening` on the **same** ticket. Only a
+validated response renews the 90-second watchdog. Handheld must service
+the heartbeat on the SDL thread even with input and presentation inhibited.
+Loss of the stream aborts the trial; the LCD lease still covers recovery.
+
 Normal shutdown is different: ask the host to close via the existing game
 teardown path, report failures and return through the launcher. Neither
 hardware cutoffs nor forced termination promise a final save. Never defeat

@@ -12,24 +12,40 @@ const GRACE: Duration = Duration::from_secs(5);
 const RECOVERY: Duration = Duration::from_secs(10);
 const ARM: Duration = Duration::from_secs(65);
 
-fn handshake(stream: &mut UnixStream) -> io::Result<()> {
+fn handshake(stream: &mut UnixStream, live: bool) -> io::Result<()> {
     let handshake = Duration::from_secs(3);
     stream.set_write_timeout(Some(handshake))?;
     if receive(stream, Instant::now() + handshake)?.op != "hello" {
         return Err(ErrorKind::InvalidData.into());
     }
-    stream.write_all(b"{\"v\":1,\"op\":\"watch\"}\n")?;
-    if receive(stream, Instant::now() + handshake)?.op != "listening" {
+    if live {
+        stream.write_all(b"{\"v\":1,\"op\":\"watch-live\"}\n")?;
+    } else {
+        stream.write_all(b"{\"v\":1,\"op\":\"watch\"}\n")?;
+    }
+    let ready = receive(stream, Instant::now() + handshake)?;
+    if ready.op != "listening" || ready.id != live.then_some(1) {
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(())
 }
 
-pub(super) fn serve(stream: &mut UnixStream) -> io::Result<()> {
-    handshake(stream)?;
+pub(super) fn serve(stream: &mut UnixStream, live: bool) -> io::Result<()> {
+    handshake(stream, live)?;
     let input = key::open()?;
     let mut taps = key::Taps::default();
     let mut watch = Watch::new(stream, input.as_raw_fd(), || taps.read(&input))?;
+    if live {
+        eprintln!("session: live Power ready");
+        watch.heartbeat = Some(Duration::from_secs(25));
+        loop {
+            watch.wait_tap(|| Ok(()))?;
+            let start = Instant::now();
+            let mut panel = panel::blank()?;
+            watch.cycle(start, GRACE, RECOVERY, || panel.restore())?;
+            watch.rearm()?;
+        }
+    }
     eprintln!("session: watching for one short Power tap");
     match watch.next(Instant::now() + ARM)? {
         Event::Tap => (),
@@ -53,6 +69,8 @@ struct Watch<'a, F> {
     tap: F,
     line: [u8; 256],
     used: usize,
+    id: u64,
+    heartbeat: Option<Duration>,
 }
 
 impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
@@ -64,12 +82,69 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
             tap,
             line: [0; 256],
             used: 0,
+            id: 1,
+            heartbeat: None,
         })
     }
 
     fn send(&mut self, op: &str) -> io::Result<()> {
-        let line = format!("{{\"v\":1,\"op\":\"{op}\",\"id\":1}}\n");
+        let line = format!("{{\"v\":1,\"op\":\"{op}\",\"id\":{}}}\n", self.id);
         self.peer.write_all(line.as_bytes())
+    }
+
+    // Only renew supervision after a complete round trip to the UI thread.
+    // Keep reading input during that exchange: even a slow acknowledgement
+    // must not delay relighting the screen.
+    fn listening(
+        &mut self,
+        timeout: Duration,
+        mut on_tap: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.next(deadline)? {
+                Event::Tap => on_tap()?,
+                Event::Reply(reply) if reply.op == "listening" && reply.id == Some(self.id) => {
+                    // SAFETY: the supervisor owns SIGALRM, blocked before fork.
+                    #[cfg(not(test))]
+                    unsafe {
+                        libc::alarm(90);
+                    }
+                    return Ok(());
+                }
+                _ => return Err(ErrorKind::InvalidData.into()),
+            }
+        }
+    }
+
+    fn rearm(&mut self) -> io::Result<()> {
+        self.id = self.id.checked_add(1).ok_or(ErrorKind::InvalidData)?;
+        // Ignore transition input until the host confirms neutral controls.
+        self.listening(Duration::from_secs(35), || Ok(()))
+    }
+
+    fn wait_tap(&mut self, mut on_tap: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+        let interval = self.heartbeat.ok_or(ErrorKind::InvalidInput)?;
+        loop {
+            match self.next(Instant::now() + interval)? {
+                Event::Tap => return on_tap(),
+                Event::Timer if self.used == 0 => {
+                    self.send("heartbeat")?;
+                    let mut tapped = false;
+                    self.listening(Duration::from_secs(7), || {
+                        if !tapped {
+                            on_tap()?;
+                            tapped = true;
+                        }
+                        Ok(())
+                    })?;
+                    if tapped {
+                        return Ok(());
+                    }
+                }
+                _ => return Err(ErrorKind::InvalidData.into()),
+            }
+        }
     }
 
     fn cycle(
@@ -107,7 +182,7 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
                     phase = Phase::Closing;
                 }
                 Event::Reply(message) => {
-                    if message.id != Some(1) || Instant::now() >= end {
+                    if message.id != Some(self.id) || Instant::now() >= end {
                         break "cancel";
                     }
                     phase = match (phase, message.op.as_str()) {
@@ -118,6 +193,10 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
                     };
                     eprintln!("session: button {phase:?} at {:?}", start.elapsed());
                 }
+            }
+            if !wake && phase == Phase::Prepared && self.heartbeat.is_some() {
+                self.wait_tap(&mut restore)?;
+                wake = true;
             }
             if wake && matches!(phase, Phase::Quiet | Phase::Prepared) {
                 break "wake";

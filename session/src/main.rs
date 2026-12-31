@@ -122,12 +122,17 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
         verify_trial_device().ok()
     };
     let power = if let Some(value) = env::var_os("RETROFLUX_TRIAL_POWER") {
-        if identity.is_none() || !matches!(playback, Some(volume::Playback::Muted)) {
+        let trial = power::Trial::parse(&value)?;
+        let permitted = match playback {
+            Some(volume::Playback::Muted) => true,
+            Some(volume::Playback::Speaker) => trial.live(),
+            None => false,
+        };
+        if identity.is_none() || !permitted {
             return Err(io::Error::other(
-                "power trial requires verified muted library",
+                "power trial requires a verified playback mode",
             ));
         }
-        let trial = power::Trial::parse(&value)?;
         if trial.physical() {
             if !panel {
                 return Err(io::Error::other("button trial requires the panel lease"));
