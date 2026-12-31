@@ -77,7 +77,9 @@ EOF
 mkdir "$ram/card"
 mkdir -p "$ram/card/ROMs/pulse"
 printf x >"$ram/card/ROMs/pulse/Pulse.pulse"
-export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE="$ram/card" RETROFLUX_RENDERER=gles
+export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE="$ram/card"
+# Prefer hardware Vulkan with GLES fallback. Avoid blocking play on Reveal redraws.
+export RETROFLUX_RENDERER=vulkan RETROFLUX_GAME_TRANSITION=instant
 export RETROFLUX_READY="$ram/ready" RETROFLUX_LAUNCH_LOG=1
 finish() {
 	status=$?

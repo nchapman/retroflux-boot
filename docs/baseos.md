@@ -85,8 +85,14 @@ Do not use the hard-deadline supervisor with real games or saves.
 
 ### Host staging
 
-Build Handheld separately at `a48cd8a` on `handheld/baseos` using the V
+Build Handheld separately at `9509497` on `handheld/baseos` using the V
 runtime libraries for linking and `mise run handheld:build -- rg40xxv`.
+The trial sets `RETROFLUX_RENDERER=vulkan` (hardware Vulkan first, GLES
+fallback) and `RETROFLUX_GAME_TRANSITION=instant` for both the library and
+Pulse. Older builds ignore the transition setting. This is a session default,
+not a lock: change it in App Settings → Display → Game Transition. Cores can
+still request another graphics API.
+
 Use the [CI-pinned sibling](../.github/workflows/check.yml) for the boot workspace's
 shui dependency, **not** the newer Handheld checkout. With the V build
 directory in `PAYLOAD` and the pinned toolchain sysroot in `SYSROOT`:
@@ -145,10 +151,10 @@ stage; don't deploy a partial tree or reuse its path.
 | --- | --- |
 | Live library handoff | About 0.29 s from the launcher's RAM `started` event to first `ready` creation over ADB, not power-on to visible library. Framebuffer capture showed Library, pulse and All Games. At that sample Handheld RSS was 41,744 KiB, supervisor 932 KiB. |
 | Input | SDL opened `ANBERNIC-keys` (17 buttons, four axes, one hat). No physical key mapping inferred. |
-| TF2 Pulse | SDL `mali`, 640×480, Mali-G31 GLES 3.2, shared GLES. Both muted and low speaker trials reported 180 presentations, 59.8 fps, zero stalls, pause, save preview, load and library restoration, exit 0. SDL logged missing `setterm` at window setup/teardown. |
+| TF2 Pulse (initial GLES baseline) | SDL `mali`, 640×480, Mali-G31 GLES 3.2, shared GLES. Both muted and low speaker trials reported 180 presentations, 59.8 fps, zero stalls, pause, save preview, load and library restoration, exit 0. SDL logged missing `setterm` at window setup/teardown. |
 | Playback | 48 kHz stereo, S32_LE, 2,048-frame periods. Each TF2 probe reported 149,504 played, no drops, underruns, xruns or timeouts. With SPK on, lineout read 6/31 and the PCM hardware pointer advanced. Audibility and quality need ears. |
 | Failure | The library deadline returned 124. TERM sent to our supervisor during a separate muted Pulse run returned 143. The PCM closed, mixer snapshot matched its baseline and no child remained. |
-| Graphics comparison | Separate RAM probes with muted codec and framebuffer capture showed changing Pulse pixels on **both** paths. Shared GLES: 59.8 fps, zero stalls. Native Vulkan via PanVK `VK_KHR_display`: 50.8 fps, one stall, Mesa `drmPrimeHandleToFD` errors despite presentation. One audio underrun each during capture. Short samples only; keep GLES for this trial. |
+| Graphics comparison | Separate RAM probes with muted codec and framebuffer capture showed changing Pulse pixels on **both** paths. Shared GLES: 59.8 fps, zero stalls. Native Vulkan via PanVK `VK_KHR_display`: 50.8 fps, one stall, Mesa `drmPrimeHandleToFD` errors despite presentation. One audio underrun each during capture. Short samples with Reveal; see the follow-up below. |
 
 Opening the PCM isn't sufficient. With LINEOUT off, `hw_ptr` stuck at 32
 and Pulse reported zero frames played despite `RUNNING`. With LINEOUT on,
@@ -190,10 +196,13 @@ on the playback worker and reported them after play. Same V, muted real PCM,
   continues. Three messages on both short and long runs, including Instant,
   not one per frame. Requesting mailbox via Mesa didn't remove the gap.
 
-Keep GLES for now. For animated Vulkan launches, schedule due core steps
-alongside UI work and measure the cost of uploading and compositing the
-changing full-screen overlay. No driver, renderer or preference changes
-were installed.
+**Current TF2 trial (Handheld `9509497`):** With Instant selected by the
+launcher, the one-shot muted probe opened the Vulkan library on Mali-G31
+PanVK (`VK_KHR_display`, 640×480), negotiated native Vulkan for Pulse and
+restored the Vulkan library. It reported 180 game presentations, 58.5 fps,
+zero stalls and no audio underruns or xruns. Pause, unfiltered save preview
+and load passed, exit 0. The Mesa warnings remained. This tests the setting,
+not a fix for animated launches or a measurement of physical scanout.
 
 **Next attended checks:** confirm panel orientation and motion, quiet speaker
 output and physical controls, including Menu exit before timeout. Then test

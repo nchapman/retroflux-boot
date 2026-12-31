@@ -59,7 +59,7 @@ set -eu
 [ "$LD_LIBRARY_PATH" = "$PWD/lib" ]
 [ "$ALSA_CONFIG_PATH" = "$HOME/alsa.conf" ]
 [ -f used.sh ] && [ ! -e /mnt/sdcard/System/launch_frontend.sh ] || exit 1
-echo "session $* $RETROFLUX_DEVICE $RETROFLUX_RENDERER" >>/record/calls
+echo "session $* $RETROFLUX_DEVICE $RETROFLUX_RENDERER ${RETROFLUX_GAME_TRANSITION-unset}" >>/record/calls
 if [ -e /record/interrupt ]; then
     : >/record/speaker-on
     [ -f /boot-under-test ] && [ "$PPID" -gt 1 ] || exit 1
@@ -75,7 +75,7 @@ baseos_tests() {
 	baseos_fixture 'one shot'
 	boot || fail 'probe failed'
 	called 'private mount -t tmpfs -o size=1m,nosuid,nodev,noexec tmpfs /data'
-	called 'session probe rg40xxv gles'
+	called 'session probe rg40xxv vulkan instant'
 	absent poweroff
 	absent 'mixer '
 	grep -qx 0 "$ram/status" || fail 'missing successful status'
@@ -87,7 +87,7 @@ baseos_tests() {
 	baseos_fixture 'interactive library'
 	echo library >"$ram/request"
 	boot || fail 'library failed'
-	called 'session library rg40xxv gles'
+	called 'session library rg40xxv vulkan instant'
 
 	baseos_fixture 'speaker probe crash'
 	echo speaker >"$ram/request"
@@ -95,7 +95,7 @@ baseos_tests() {
 	rc=0
 	boot || rc=$?
 	[[ $rc == 139 && $(<"$ram/status") == 139 ]] || fail 'lost child failure'
-	called 'session probe rg40xxv gles'
+	called 'session probe rg40xxv vulkan instant'
 	grep -qF 'ttable.0.0 0.25' "$ram/alsa.conf" || fail 'missing attenuation'
 	before 'SPK off' 'LINEOUT off'
 	before 'LINEOUT off' 'lineout volume 31'
