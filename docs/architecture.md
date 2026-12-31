@@ -3,8 +3,8 @@
 **Proposal, not shipped.** This is the target architecture for Linux handhelds.
 [Protocol v1](device.md) and the [launch contract](../PLAN.md#6-environment-contract-exported-before-launchsh)
 are the existing package interfaces. The BaseOS trial exercises
-[read-only battery](#read-only-battery-trial) and [session brightness](#brightness-trial)
-over a separate private protocol.
+[read-only battery](#read-only-battery-trial), [session brightness](#brightness-trial)
+and [muted speaker gain](#speaker-volume-trial) over a separate private protocol.
 The [Brick trials](brick.md#standalone-card-trials)
 are evidence for the design, not a new installer.
 
@@ -269,6 +269,24 @@ adjustment disables the trial provider; a read retry cannot re-enable it.
 No automatic retries or queued adjustments. A 500 ms exchange timeout retires
 the client stream, not necessarily an in-flight ioctl. The launcher still
 [checks for recovery](baseos.md#session-brightness) after the supervisor exits.
+
+### Speaker volume trial
+
+`RETROFLUX_SESSION_SPEAKER_VOLUME=1` grants a separate level control in the
+library. The same bounds, private stream and read-before-write rules apply,
+but volume IDs start at 1 independently. The [volume transcript](../session/tests/fixtures/volume-v1.jsonl)
+shows reads, adjustments and unavailable replies. Every request names the
+output; any other or missing output is rejected before touching the mixer.
+
+```jsonl
+{"v":1,"id":2,"set":"volume","output":"speaker","level":1}
+{"v":1,"id":2,"volume":{"output":"speaker","level":1,"max":6,"muted":true}}
+```
+
+`muted` is independent of level. This [BaseOS trial](baseos.md#muted-speaker-volume)
+can only report muted speaker levels or `volume:null`. It doesn't expose
+unmute, route changes, headphones, or writes during playback. The client
+checks the output, request ID and confirmed level before displaying a reply.
 
 ## What changes in Retroflux
 

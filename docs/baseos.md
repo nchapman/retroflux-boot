@@ -191,6 +191,41 @@ underruns. TF1 write counters didn't change.
 Physical controls, visible luminance, usability of the range and unplugged
 behavior still need an attended check.
 
+### Muted speaker volume
+
+In `library`, Start → L → Device → Down selects **Speaker volume**. This
+is a [mixer control trial](architecture.md#speaker-volume-trial), not audible
+playback. The shell installs exit recovery before lowering the idle codec
+from its verified baseline of 31 to 0. The [supervisor](../session/src/volume.rs)
+requires an exclusive ALSA lock on `lineout volume` on `audiocodec` and
+confirms zero before launching Handheld. It keeps the lock through child
+exit, independently of the optional status stream. The private PCM keeps
+zero-scale samples and SPK off without competing for gain. Fixed probes
+still use their original gain hooks.
+
+The controller accepts one step at a time from 0 through 6 only with no
+headphones or HDMI, PCM closed and SPK and LINEOUT off. It checks again
+after writing. An unexpected route or failed readback disables adjustments
+for that session. Don't plug or unplug outputs during a trial; these checks
+are not hotplug protection. No preference is saved. Shell recovery refuses
+to raise gain if the route or idle check fails. Stop on a restoration error;
+require the complete original mixer state, not just closed PCM, after exit.
+
+A temporary Handheld build with scripted navigation stepped from 0 to 6,
+clamped there, then returned to 5. The framebuffer showed **5 / 6 (muted)**
+alongside Brightness 9 / 10. ALSA confirmed gain 5, locked by the session.
+The first library launch exposed an invalid placeholder ROM. The trial now
+uses [Pulse's binary column zero](https://github.com/nchapman/retroflux-sdk/blob/a7e2fc831ae4b403a60b07164bc4ec9a03ab8a55/cores/pulse/src/lib.rs#L147-L152),
+not ASCII `x`. On repeat the library launched Pulse on Vulkan. Gain stayed
+at 5, SPK stayed off and the PCM hardware pointer advanced. Interrupting
+the supervisor during playback restored the original mixer and LCD 50.
+A second scripted run deliberately disconnected the status stream at 5.
+The worker exited; the supervisor retained the locked gain through another
+library launch and muted playback. Both controls were restored again.
+The separate uninstrumented muted probe passed pause, preview and load
+at 58.4 fps with one stall and no underruns. TF1 write counters were
+unchanged. Audible response, physical keys and headphones remain untested.
+
 ### What the hardware showed
 
 | Test | Observed |
@@ -206,8 +241,9 @@ Opening the PCM isn't sufficient. With LINEOUT off, `hw_ptr` stuck at 32
 and Pulse reported zero frames played despite `RUNNING`. With LINEOUT on,
 the DAC mixers routed and lineout gain at mute, the hardware clock advanced.
 The firmware default PCM hooks also enable SPK and force digital gain to 63.
-Instead we use a private ALSA configuration, zero samples and gain by default,
-and reserve level 6 plus quarter-scale samples for the explicit speaker probe.
+Instead we use a private ALSA configuration, zero samples and zero initial
+gain by default. Only the explicit speaker probe enables SPK, with fixed
+level 6 and quarter-scale samples.
 ALSA restores controls on close; shell checks and repairs the known baseline
 on child failure. This isn't a hotplug handler or protection against the
 entire process tree being killed. Don't change routes during a trial.

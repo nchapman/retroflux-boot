@@ -39,12 +39,18 @@ EOF
 [ "$1 $2" = '-c 0' ] || exit 1
 case $3 in
 sget)
-    if [ "$4" = 'lineout volume' ]; then echo 'Mono: 31 [100%]'
+    if [ "$4" = 'lineout volume' ] && [ -e /record/lowered ]; then echo 'Mono: 0 [0%]'
+    elif [ "$4" = 'lineout volume' ]; then echo 'Mono: 31 [100%]'
     elif [ "$4" = SPK ] && [ -e /record/speaker-on ]; then echo 'Mono: Playback [on]'
     else echo 'Mono: Playback [off]'; fi;;
 -q)
     echo "mixer $*" >>/record/calls
+    if [ "$5 $6" = 'lineout volume 0' ]; then
+        [ -f /record/refuse-zero ] || : >/record/lowered
+        exit 0
+    fi
     [ ! -e /record/fail-mixer ] || exit 1
+    if [ "$5 $6" = 'lineout volume 31' ]; then rm -f /record/lowered; fi
     if [ "$5 $6" = 'SPK off' ]; then rm -f /record/speaker-on; fi;;
 *) exit 1;;
 esac
@@ -61,17 +67,25 @@ fi
 [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
 if [ "$1" = library ]; then
     [ "$RETROFLUX_TRIAL_PANEL" = 1 ]
+    [ "$RETROFLUX_TRIAL_VOLUME" = 1 ]
+    [ -f /record/lowered ]
+    if grep -q 'lineout volume' "$ALSA_CONFIG_PATH"; then exit 1; fi
+    grep -qF '"SPK Switch" preserve true lock true value 0' "$ALSA_CONFIG_PATH"
+    grep -qF 'ttable.0.0 0.0' "$ALSA_CONFIG_PATH"
     if [ -f /record/dim ]; then echo '50 49' >"$HOME/panel-lease"; fi
 else
     [ -z "${RETROFLUX_TRIAL_PANEL-}" ]
+    [ -z "${RETROFLUX_TRIAL_VOLUME-}" ]
+    grep -qF '"lineout volume" preserve true lock true value' "$ALSA_CONFIG_PATH"
 fi
-[ "$(cat "$RETROFLUX_STORAGE/ROMs/pulse/Pulse.pulse")" = x ]
+printf '\000' | cmp - "$RETROFLUX_STORAGE/ROMs/pulse/Pulse.pulse"
 [ "$HOME" = "$TMPDIR" ] && [ "$HOME" = "$XDG_CACHE_HOME" ] || exit 1
 [ "$RETROFLUX_READY" = "$HOME/ready" ]
 [ "$LD_LIBRARY_PATH" = "$PWD/lib" ]
 [ "$ALSA_CONFIG_PATH" = "$HOME/alsa.conf" ]
 [ -f used.sh ] && [ ! -e /mnt/sdcard/System/launch_frontend.sh ] || exit 1
 echo "session $* $RETROFLUX_DEVICE $RETROFLUX_RENDERER ${RETROFLUX_GAME_TRANSITION-unset}" >>/record/calls
+if [ -e /record/jack ]; then echo HEADPHONE=1 >/record/jack; fi
 if [ -e /record/interrupt ]; then
     : >/record/speaker-on
     [ -f /boot-under-test ] && [ "$PPID" -gt 1 ] || exit 1
@@ -101,6 +115,24 @@ baseos_tests() {
 	boot || fail 'library failed'
 	called 'session library rg40xxv vulkan instant'
 	absent restore-panel
+	before 'lineout volume 0' 'session library'
+	before 'session library' 'lineout volume 31'
+	[[ ! -e $fixture/record/lowered ]] || fail 'gain not restored'
+
+	baseos_fixture 'unconfirmed volume setup'
+	echo library >"$ram/request"
+	touch "$fixture/record/refuse-zero"
+	if boot; then fail 'ignored failed gain readback'; fi
+	absent session
+
+	baseos_fixture 'route changed during library session'
+	echo library >"$ram/request"
+	mv "$fixture/sys/class/switch/extcon0/state" "$fixture/record/jack"
+	ln -s /record/jack "$fixture/sys/class/switch/extcon0/state"
+	if boot; then fail 'ignored changed output during recovery'; fi
+	called 'session library'
+	absent 'lineout volume 31'
+	grep -q 'mixer restoration failed' "$ram/log" || fail 'missing route diagnostic'
 
 	baseos_fixture 'crash after dimming'
 	echo library >"$ram/request"

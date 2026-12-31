@@ -99,6 +99,28 @@ print("done")
     }
 }
 
+#[cfg(not(target_arch = "aarch64"))]
+#[test]
+fn a_required_gain_lease_must_exist_before_launch() {
+    let trial = Trial::new("gain");
+    trial.install("#!/bin/sh\necho launched\n");
+    let output = trial
+        .session()
+        .arg("library")
+        .env("RETROFLUX_TRIAL_VOLUME", "1")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(125));
+    assert!(output.stdout.is_empty());
+    let probe = trial
+        .session()
+        .arg("probe")
+        .env("RETROFLUX_TRIAL_VOLUME", "1")
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+}
+
 #[test]
 fn launch_failure_never_falls_back_to_shell() {
     let trial = Trial::new("launch");

@@ -37,18 +37,8 @@ struct Lcd(File);
 
 impl Lcd {
     fn open() -> io::Result<Self> {
-        let release = fs::read_to_string("/etc/baseos-release")?;
-        if !cfg!(target_arch = "aarch64")
-            || ![
-                "BASEOS=1",
-                "BASEOS_VERSION=1.7.2",
-                "BASEOS_TARGET=rg40xxv",
-                "BASEOS_PANEL_ROTATION_CCW=0",
-            ]
-            .iter()
-            .all(|expected| release.lines().any(|line| line == *expected))
-            || fs::read_to_string("/sys/class/graphics/fb0/virtual_size")?.trim() != "640,960"
-        {
+        crate::verify_trial_device()?;
+        if fs::read_to_string("/sys/class/graphics/fb0/virtual_size")?.trim() != "640,960" {
             return Err(io::ErrorKind::Unsupported.into());
         }
         Ok(Self(

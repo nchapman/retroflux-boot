@@ -32,19 +32,25 @@ restore() {
 	baseline && return 0
 	mixer -q sset SPK off && mixer -q sset LINEOUT off && off SPK && off LINEOUT &&
 		mixer -q sset 'OutputL Mixer DACL' off && mixer -q sset 'OutputR Mixer DACR' off &&
-		mixer -q sset 'lineout volume' 31 && baseline
+		idle && mixer -q sset 'lineout volume' 31 && baseline
 }
 idle && baseline || exit 1
 level=0
 speaker=0
 scale=0.0
 if [ "$mode" = speaker ]; then
-	# One short, explicitly requested Pulse probe only. -37.5 dB analogue
+	# One short, explicitly requested Pulse probe only. Level 6 analogue
 	# lineout plus 1/4 scale in software. Never touch digital volume.
 	level=6
 	speaker=1
 	scale=0.25
 	mode=probe
+fi
+# Probes retain their fixed PCM gain. In the muted library the supervisor
+# locks the same control across PCM opens, so never install a competing hook.
+gain_hook=
+if [ "$mode" = probe ]; then
+	gain_hook="{ name \"lineout volume\" preserve true lock true value $level }"
 fi
 cat >"$ram/alsa.conf" <<EOF
 ctl.hw { @args [ CARD ] @args.CARD { type string } type hw card \$CARD }
@@ -57,7 +63,7 @@ pcm.!default {
             hooks.0 {
                 type ctl_elems
                 hook_args [
-                    { name "lineout volume" preserve true lock true value $level }
+                    $gain_hook
                     { name "LINEOUT Switch" preserve true lock true value 1 }
                     { name "OutputL Mixer DACL Switch" preserve true lock true value 1 }
                     { name "OutputR Mixer DACR Switch" preserve true lock true value 1 }
@@ -76,13 +82,13 @@ EOF
 # Give even the interactive path a disposable library, never personal saves.
 mkdir "$ram/card"
 mkdir -p "$ram/card/ROMs/pulse"
-printf x >"$ram/card/ROMs/pulse/Pulse.pulse"
+# Pulse expects one binary starting column (0..15), not a text placeholder.
+printf '\000' >"$ram/card/ROMs/pulse/Pulse.pulse"
 export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE="$ram/card"
 # Prefer hardware Vulkan with GLES fallback. Avoid blocking play on Reveal redraws.
 export RETROFLUX_RENDERER=vulkan RETROFLUX_GAME_TRANSITION=instant
 export RETROFLUX_READY="$ram/ready" RETROFLUX_LAUNCH_LOG=1
 [ ! -e "$ram/panel-lease" ] || exit 1
-if [ "$mode" = library ]; then export RETROFLUX_TRIAL_PANEL=1; fi
 finish() {
 	status=$?
 	trap '' HUP INT TERM
@@ -104,4 +110,10 @@ trap finish EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [ "$mode" = library ]; then
+	# Arm restoration before taking the muted, idle codec below baseline.
+	idle && baseline && mixer -q sset 'lineout volume' 0 &&
+		mixer sget 'lineout volume' | grep -qF 'Mono: 0 [0%]' || exit 1
+	export RETROFLUX_TRIAL_PANEL=1 RETROFLUX_TRIAL_VOLUME=1
+fi
 ALSA_CONFIG_PATH="$ram/alsa.conf" LD_LIBRARY_PATH="$PWD/lib" ./retroflux-device-session "$mode"

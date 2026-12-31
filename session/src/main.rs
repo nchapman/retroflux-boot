@@ -3,6 +3,7 @@
 mod battery;
 mod panel;
 mod protocol;
+mod volume;
 
 use std::{
     env, io,
@@ -41,6 +42,23 @@ fn main() -> ExitCode {
     }
 }
 
+fn verify_trial_device() -> io::Result<()> {
+    let release = std::fs::read_to_string("/etc/baseos-release")?;
+    if !cfg!(target_arch = "aarch64")
+        || ![
+            "BASEOS=1",
+            "BASEOS_VERSION=1.7.2",
+            "BASEOS_TARGET=rg40xxv",
+            "BASEOS_PANEL_ROTATION_CCW=0",
+        ]
+        .iter()
+        .all(|expected| release.lines().any(|line| line == *expected))
+    {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
 fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     // Block before fork so even an immediate exit stays pending for sigwait.
     // SAFETY: this single-threaded binary owns its signal dispositions for
@@ -70,17 +88,31 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     let (server, client) = UnixStream::pair()?;
     let fd = client.as_raw_fd();
     let panel = !probe && env::var("RETROFLUX_TRIAL_PANEL").as_deref() == Ok("1");
+    let volume = !probe && env::var("RETROFLUX_TRIAL_VOLUME").as_deref() == Ok("1");
     // SAFETY: still single-threaded; no environment references are live.
     // Our pre_exec calls execv directly, before Command applies any env edits.
     unsafe {
         env::set_var("RETROFLUX_SESSION_FD", fd.to_string());
         env::remove_var("RETROFLUX_TRIAL_PANEL");
-        if panel {
-            env::set_var("RETROFLUX_SESSION_BRIGHTNESS", "1");
-        } else {
-            env::remove_var("RETROFLUX_SESSION_BRIGHTNESS");
+        env::remove_var("RETROFLUX_TRIAL_VOLUME");
+        for (enabled, capability) in [
+            (panel, "RETROFLUX_SESSION_BRIGHTNESS"),
+            (volume, "RETROFLUX_SESSION_SPEAKER_VOLUME"),
+        ] {
+            if enabled {
+                env::set_var(capability, "1");
+            } else {
+                env::remove_var(capability);
+            }
         }
     }
+    // The library's private PCM omits its gain hook. Never launch in that
+    // mode without the replacement lock, even if the optional worker fails.
+    let lease = if volume {
+        Some(volume::baseos().ok_or_else(|| io::Error::other("cannot lease muted speaker gain"))?)
+    } else {
+        None
+    };
     let mut child = match launch(probe, signals, fd) {
         Ok(child) => child,
         Err(error) => {
@@ -90,6 +122,7 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     };
 
     drop(client);
+    let speaker = lease.as_ref().map(volume::Lease::controller);
     // Spawn after fork with the supervision signals still blocked. This
     // optional worker never owns the child deadline. The launcher restores
     // the panel independently after the entire supervisor has exited.
@@ -97,7 +130,7 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
         .name("device-status".into())
         .spawn(move || {
             let display = if panel { panel::baseos() } else { None };
-            protocol::serve(server, battery::baseos, display);
+            protocol::serve(server, battery::baseos, display, speaker);
         })
     {
         eprintln!("session: status unavailable: {error}");
