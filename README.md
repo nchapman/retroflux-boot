@@ -6,7 +6,7 @@ Retroflux Boot (`retroflux-boot`) launches **Retroflux Handheld** on stock Linux
 
 The [Miyoo Mini and Mini Plus scaffold](docs/miyoo.md) uses the `miyoo` family and the separate ARMv7 `retroflux-miyoo` build. It simulates the Mini Plus firmware's `.tmp_update/runtime.sh` handoff. **Do not extract it onto a card:** it can overwrite Onion or bypass LessUI, and there's no verified fallback. Run `mise run boot:busybox -- miyoo` to try the packaged script in isolation.
 
-On one Brick running stock 1.1.1, [temporary card hooks](docs/brick.md#standalone-card-trials) launched Retroflux directly and tested fallback to stock. They used `System/starts/retroflux.sh` without replacing `runtrimui.sh` or creating a `trimui/` application tree. The packaged hook handles controller readiness but doesn't yet reproduce the trials' audio, power and networking setup. [Standalone suspend and resume](docs/brick.md#power-and-suspend-investigation) remain unverified.
+On one Brick running stock 1.1.1, [temporary card hooks](docs/brick.md#standalone-card-trials) launched Retroflux directly and tested fallback to stock. They used `System/starts/retroflux.sh` without replacing `runtrimui.sh` or creating a `trimui/` application tree. The packaged hook handles controller readiness but doesn't yet reproduce the trials' audio, power and networking setup. The owner reported successful sleep and wake; [kernel suspend](docs/brick.md#power-and-suspend-investigation) was verified only under stock Apps.
 
 The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Game Boy library and returns to the vendor menu without changing startup.
 
@@ -84,4 +84,4 @@ Only use trusted builds and cards: the archive contains executable code, and the
 
 For hardware bring-up, `tools/discover.sh` is a **read-only, on-device** probe. Run `sh discover.sh` manually on stock firmware, not on your workstation. Inspect the output before sharing it; the tool does not upload anything.
 
-See [PLAN.md](PLAN.md) for the design, firmware handoffs and remaining hardware checks. Original code is [MIT licensed](LICENSE); the embedded Inter Tight font uses the SIL Open Font License.
+See the [proposed Handheld device architecture](docs/architecture.md) for the boundary between the app and device backends. [PLAN.md](PLAN.md) covers firmware handoffs and remaining hardware checks. Original code is [MIT licensed](LICENSE); the embedded Inter Tight font uses the SIL Open Font License.

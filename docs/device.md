@@ -8,11 +8,18 @@ includes both; the V is an Apps trial, not the RG35XX Plus boot target.
 Boot doesn't invoke the providers. The optional Bluetooth trial runs before
 the frontend; it isn't an in-game settings screen.
 
+This document describes the **existing v1 tools**. The [proposed device
+architecture](architecture.md) puts these operations behind a session adapter
+and adds a separate event and lifecycle contract. No streaming protocol or
+Handheld integration ships with v1.
+
 ## Settings ownership
 
-Choose per setting. Use a reliable OS tool or service when available. If it
-only applies a value, Retroflux can remember it. If there's no suitable tool,
-Retroflux can own both application and persistence. Keep device settings
+Choose per setting and launch mode. Use the firmware audit to establish the
+safe mechanism and who else can write the value. Delegate to a reliable
+service, implement our own backend with exclusive access, expose observations
+only or omit the control. If a mechanism only applies a value, Retroflux can
+remember the confirmed result. Keep device settings
 separate from frontend preferences and game mappings.
 
 Stock UI compatibility is a side effect, not a requirement. Don't mirror

@@ -280,9 +280,13 @@ the loader didn't export it directly.
 Apps.** Unlike the [RG40XX V](rg40xxv.md#open-power-during-an-apps-session),
 the Brick didn't need a direct kernel request for this test. Don't add a
 second Power handler to either launch path. The temporary standalone hooks
-started stock `keymon` themselves. **Standalone suspend and wake remain
-untested.** Neither the short Apps suspend nor a dark LCD establishes
-long-term battery drain.
+started stock `keymon` themselves. The owner subsequently reported that sleep
+and wake worked in standalone use. We couldn't capture the kernel counters,
+duration or gameplay and audio continuity for that run. A successful wake
+from the user's perspective doesn't distinguish LCD blanking from kernel
+suspend or establish long-term battery drain. Treat this as [externally
+managed power](architecture.md#power-is-a-negotiated-transition), not a
+coordinated save-before-sleep guarantee.
 
 With stock MainUI running, both `keymon` and MainUI held `axp2202-pek`
 (`event1` on this boot, advertising only `KEY_POWER`, code 116). `trimui_osdd`

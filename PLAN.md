@@ -1,10 +1,16 @@
 # Retroflux Boot — plan
 
 Retroflux Boot (`retroflux-boot`) handles startup, updates, recovery and
-boot screens for **Retroflux Handheld** (`retroflux-handheld`). Stock Linux owns PID 1,
-services, drivers, networking, power management and hardware policy.
-The frontend lives in the sibling `retroflux` workspace. Boot consumes the
-binary and depends on `retroflux-ui`; the frontend doesn't manage updates.
+boot screens for **Retroflux Handheld** (`retroflux-handheld`). The frontend
+lives in the sibling `retroflux` workspace. Boot consumes the binary and
+depends on `retroflux-ui`; the frontend doesn't manage updates.
+
+**Target: [a device contract for Handheld](docs/architecture.md).** Study
+stock firmware to understand the hardware. Keep Linux, drivers and proven
+mechanisms; design consistent behavior instead of inheriting each menu's
+policy. This project supplies the device surface and platform backends.
+Handheld supplies the player experience and game lifecycle. The proposed
+session interface isn't part of today's packages.
 
 **Prove the session under stock Apps before replacing a menu.** The hardware
 references are the [TrimUI Brick](docs/brick.md) and [Anbernic RG40XX V](docs/rg40xxv.md).
@@ -53,9 +59,11 @@ Rules:
 - **Group new launchers by vendor** (`platforms/anbernic/`, `platforms/miyoo/`, `platforms/trimui/`),
   with explicit model checks and exceptions in the scripts. Keep the existing
   boot directory names, package IDs and on-card paths stable.
-- **Retroflux knows only its environment and first presentation** (§9).
+- **Keep firmware knowledge out of the frontend.** Preserve today's launch
+  and first-presentation contract (§6). Add device behavior through typed
+  capabilities and events, not menu branches for each firmware (§9).
 - **Keep hardware tuning out of boot.** No direct CPU, GPIO, mixer,
-  radio, module, framebuffer or PMIC tuning. Prefer native services. Where an
+  radio, module, framebuffer or PMIC tuning in launcher scripts. Where an
   early hook skips required stock initialization, allow the exact verified
   [Brick 1.1.1 mixer sequence](docs/brick.md#standalone-card-trials) before
   playback. Check the firmware and controls first, verify the result and
@@ -253,10 +261,11 @@ rolls back at session end, never interrupts play or blocks a waiting launcher.
 
 ### Device configuration
 
-**Reuse OS tools, not the stock menu's settings files.** Retroflux is the
-primary UI. For each setting, use a reliable OS tool or service when available.
-Otherwise Retroflux can manage and persist the setting independently. Don't
-build synchronization with the stock UI or require users to launch it.
+**Decide ownership per capability and launch mode.** Document stock behavior,
+then delegate, implement, observe or omit the capability. Keep one writer.
+The [proposed device session](docs/architecture.md#one-surface-several-implementations)
+provides consistent behavior without mirroring the stock menu's private files
+or requiring users to launch it.
 
 The current [Retroflux Device](docs/device.md) providers are one-shot proxies
 to the running OS. The Brick and RG40XX V providers describe available controls and
@@ -293,17 +302,18 @@ in-game input. No codec, RGB effect, mixer, clock-speed or power-policy editor.
 
 #### Ownership and failure behavior
 
-- **This repo:** ship one model-checked `retroflux-device` beside the frontend.
-  Keep one-shot JSON requests and native helpers here. Extend `describe` with
+- **This repo:** ship a model-checked `retroflux-device-session` companion
+  for participating packages. Keep the one-shot `retroflux-device` providers
+  and native helpers behind it. Extend `describe` with
   capabilities for supported operations, choices and read-only values. The
   existing `wifi.status` flag alone must not imply that joining is supported.
   Keep existing v1 requests compatible; document new shapes in [device.md](docs/device.md)
-  and test them before the frontend depends on them.
+  and test them before the adapter depends on them. Serialize writes, enforce
+  deadlines and refresh applied values on release, screen entry, wake and
+  after errors. A timeout doesn't prove a write was cancelled.
 - **Retroflux workspace:** render the screen, keyboard and confirmations.
-  Run requests off the UI thread with deadlines, serialize writes and coalesce
-  slider repeats. Read back the applied value on release, screen entry, wake
-  and after errors. A timeout doesn't prove a write was cancelled. Show a
-  retryable error rather than saving an unconfirmed change. Hide unsupported
+  Run the client off the UI thread and coalesce pending slider targets.
+  Show a retryable error rather than saving an unconfirmed change. Hide unsupported
   rows; show shortcuts instead of fictional sliders. A missing provider must
   not delay startup or block play.
 - **One writer per control, per launch mode.** If the OS applies and remembers
@@ -313,13 +323,14 @@ in-game input. No codec, RGB effect, mixer, clock-speed or power-policy editor.
   model, outside the update swap, frontend preferences and game mappings.
   Validate on load, replace atomically and reapply at session start or wake
   only where needed. Never replay stale settings over stock helpers, patch
-  menu files or put credentials in this store. Boot remains uninvolved.
+  menu files or put credentials in this store. Device policy belongs in the
+  runtime, not the updater or launch scripts.
 
 #### Delivery order and acceptance checks
 
-1. **Connect the frontend to both providers.** Start with Device information,
-   battery and connection status. Exercise the same screen against both real
-   `describe` shapes and fixtures for missing, malformed and older providers.
+1. **Connect the frontend to the session.** Start with Device information,
+   battery and connection status. Exercise the same screen through the adapter
+   with both real `describe` shapes and missing, malformed and older providers.
    Verify navigation, Back, focus after refresh and continued play without a
    provider. Keep the pre-launch Bluetooth trial until the replacement works.
 2. **Finish physical controls.** On Brick, change and restore brightness,
@@ -388,6 +399,12 @@ generated boot scripts, cross-build cache and archives are not tracked.
 
 ## 9. Retroflux-side work
 
+The [Handheld integration plan](docs/architecture.md#what-changes-in-retroflux)
+adds an optional device client to the shared handheld session, a portable UI
+model, lifecycle acknowledgements and input/audio recovery. Start with the
+same read-only view on two models. Keep SDL, graphics and core ownership in
+the app. No new boot runtime or vendor dependency for desktop or mobile.
+
 1. The SDL host implements §6 including optional readiness. Sibling `a0ccb9a`
    adds `RETROFLUX_DEVICE=rg40xxv` alongside `brick`, preserving `--lessui`
    and `--local`. The [RG40XX V Apps trial](docs/rg40xxv.md) uses an isolated
@@ -436,8 +453,10 @@ changes, power tests or installs are implied by this plan.
 2. **Separate power policy from gameplay.** On Brick distinguish [LCD off
    from real suspend](docs/brick.md#next-attended-power-checks) in separate
    fullscreen Apps and standalone trials. Keep stock `keymon` as the sole
-   Power handler. If gameplay advances in the dark, investigate a pause/resume
-   signal to the shared host, not a second suspend request. On the V, [direct `mem` worked](docs/rg40xxv.md#manual-suspend-during-gameplay)
+   Power handler in those trials; [coordinated suspend](docs/architecture.md#power-is-a-negotiated-transition)
+   needs a separate ownership and safety decision. If gameplay advances in
+   the dark, investigate a pause/resume signal to the shared host, not a
+   second suspend request. On the V, [direct `mem` worked](docs/rg40xxv.md#manual-suspend-during-gameplay)
    but taps did nothing in both tested apps. Check for a vendor-supported
    trigger first. Only consider a V-only, session-scoped observer if it can
    coexist with the helper's hold and low-voltage shutdown. Our own release
