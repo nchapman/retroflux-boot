@@ -1,9 +1,10 @@
 # Retroflux Boot — plan
 
-Retroflux Boot (`retroflux-boot`) handles startup, updates, recovery and
-boot screens for **Retroflux Handheld** (`retroflux-handheld`). The frontend
-lives in the sibling `retroflux` workspace. Boot consumes the binary and
-depends on `retroflux-ui`; the frontend doesn't manage updates.
+Retroflux Boot (`retroflux-boot`) is the device integration project for
+**Retroflux Handheld** (`retroflux-handheld`), from startup through shutdown.
+Today it handles launch, payload updates, recovery and boot screens. The
+frontend lives in the sibling `retroflux` workspace. Boot consumes the binary
+and depends on `retroflux-ui`; the frontend doesn't manage updates.
 
 **Target: [a device contract for Handheld](docs/architecture.md).** Study
 stock firmware to understand the hardware. Keep Linux, drivers and proven
@@ -12,15 +13,28 @@ policy. This project supplies the device surface and platform backends.
 Handheld supplies the player experience and game lifecycle. The proposed
 session interface isn't part of today's packages.
 
-**Prove the session under stock Apps before replacing a menu.** The hardware
-references are the [TrimUI Brick](docs/brick.md) and [Anbernic RG40XX V](docs/rg40xxv.md).
-Boot packages target the Brick (`tg5040`) and **RG35XX Plus**
+**Build the reference implementation on [BaseOS on the RG40XX V](docs/baseos.md).**
+Use the OS's generic frontend handoff, not a stock override or a fork. Test
+portability first on the [TrimUI Brick](docs/brick.md). Keep the same V on
+[stock Anbernic](docs/rg40xxv.md) as an independent compatibility target.
+For stock ports, prove Apps behavior before replacing a menu.
+
+**Existing packages, not the new runtime:** boot packages target the Brick (`tg5040`) and **RG35XX Plus**
 (`rg35xxplus`), not the V. [Miyoo Mini and Mini Plus](docs/miyoo.md)
 share a simulation-only `miyoo` scaffold. On one Brick, four temporary card
 hooks tested direct boot and fallback without installing a package. No package
 is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
 
 ## 1. Shape
+
+**Proposed standalone reference path:** BaseOS → `System/launch_frontend.sh`
+→ `retroflux-device-session` → `retroflux-handheld --device`. Shell checks
+prerequisites and updates the payload. The runtime supervises one frontend,
+not one process per game. Shell resolves the trial and requests shutdown
+after the session stops. BaseOS owns OS updates, mounting and final hardware
+shutdown. Its init respawns a returning launcher; guard against relaunch loops.
+
+**Existing stock paths:**
 
 ```
 stock Linux + vendor launcher
@@ -31,7 +45,7 @@ stock Linux + vendor launcher
        └─ on return: resolve trial, sync, request shutdown
 ```
 
-The two entry points share a **frontend contract**, not a supervisor.
+These stock entry points share a **frontend contract**, not a supervisor.
 An Apps script must never source `boot/main.sh`, install an update or power
 off on exit. Boot fallback is only for failures **before** a frontend
 session. A successful first swap is an update signal, not evidence of working
@@ -44,7 +58,7 @@ controls, sound, power handling or save integrity.
 | [Brick boot](docs/brick.md#standalone-card-trials) | A one-shot hook ran the frontend with stock helpers and matched stock audio settings on 1.1.1. | The packaged hook still handles only the virtual controller. Resolve §10 before shipping. |
 | [Mini Plus stock Apps](docs/miyoo.md#next-target-stock-apps-on-the-mini-plus) | Firmware has a post-menu command path with stock keymon and audio setup. Not tested under the native menu. | First choice: observe an ordinary Apps launch, then reuse native SDL and MI_GFX. No replacement helpers or startup hook. |
 | [Miyoo boot](docs/miyoo.md) | Observed Mini Plus firmware calling Onion’s `runtime.sh`, before stock UI setup. The Mini and standalone sessions remain unverified. | Simulate the runtime on an empty fixture. No installer, stock fallback, shui or update trials. |
-| Anbernic boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
+| Anbernic stock boot | The V has a TF1 override; the Plus hasn't been inspected. Don't assume the Apps helpers run at boot. | Keep the override off the test card. Require model-specific evidence for prerequisites, storage and fallback. |
 
 Rules:
 
@@ -151,6 +165,9 @@ opens a 1024×768 window — the whole look-and-feel loop happens on the desktop
   checks linking, exit codes and the `progress -- CMD` contract. No pixels.
 
 ## 4. Shell — `boot/lib.sh` + `platforms/<family>/platform.sh` + `boot/main.sh`
+
+Sections 4–5 describe existing stock packages. The [proposed BaseOS layout](docs/baseos.md#handoff-and-recovery)
+has a different entry point, card selection and failure path.
 
 Packaged by `tools/compose.sh`: `cat` the three into one self-contained
 `dist/boot-<family>.sh` (POSIX sh; stock is busybox ash). That composed file is
@@ -275,12 +292,13 @@ Standalone boot can restore skipped stock prerequisites (§1), not manage
 user preferences. Keep physical device controls separate from frontend
 preferences and game mappings. No Miyoo provider yet.
 
-### Device settings rollout — Brick and RG40XX V
+### Device settings on stock firmware — Brick and RG40XX V
 
 **Goal:** use one **Settings → Device** screen in Retroflux without visiting
-stock settings or running a separate configuration app. Prove it under Apps
-first. The [provider protocol and hardware evidence](docs/device.md) describe
-what exists today; the work below is planned unless marked verified.
+stock settings or running a separate configuration app. The [reference rollout](docs/architecture.md#delivery-and-acceptance)
+starts on BaseOS. The comparison below covers **stock only**. Use the
+[existing providers](docs/device.md) as early fixtures, then verify each
+stock port under Apps before any boot hook. The target column is planned.
 
 | Row | Brick today | RG40XX V today | Target interaction |
 | --- | --- | --- | --- |
@@ -302,9 +320,9 @@ in-game input. No codec, RGB effect, mixer, clock-speed or power-policy editor.
 
 #### Ownership and failure behavior
 
-- **This repo:** ship a model-checked `retroflux-device-session` companion
-  for participating packages. Keep the one-shot `retroflux-device` providers
-  and native helpers behind it. Extend `describe` with
+- **This repo:** the proposed `retroflux-device-session` supervises Handheld
+  for standalone ports. Adapt verified one-shot `retroflux-device` providers
+  and native helpers behind it on stock. Extend `describe` with
   capabilities for supported operations, choices and read-only values. The
   existing `wifi.status` flag alone must not imply that joining is supported.
   Keep existing v1 requests compatible; document new shapes in [device.md](docs/device.md)
@@ -326,7 +344,7 @@ in-game input. No codec, RGB effect, mixer, clock-speed or power-policy editor.
   menu files or put credentials in this store. Device policy belongs in the
   runtime, not the updater or launch scripts.
 
-#### Delivery order and acceptance checks
+#### Stock compatibility checks by feature
 
 1. **Connect the frontend to the session.** Start with Device information,
    battery and connection status. Exercise the same screen through the adapter
@@ -401,9 +419,10 @@ generated boot scripts, cross-build cache and archives are not tracked.
 
 The [Handheld integration plan](docs/architecture.md#what-changes-in-retroflux)
 adds an optional device client to the shared handheld session, a portable UI
-model, lifecycle acknowledgements and input/audio recovery. Start with the
-same read-only view on two models. Keep SDL, graphics and core ownership in
-the app. No new boot runtime or vendor dependency for desktop or mobile.
+model, lifecycle acknowledgements and input/audio recovery. Handheld consumes
+an inherited connection; it doesn't launch a device helper or detect BaseOS.
+Keep SDL, graphics and core ownership in the app. No new boot runtime or
+vendor dependency for desktop or mobile.
 
 1. The SDL host implements §6 including optional readiness. Sibling `a0ccb9a`
    adds `RETROFLUX_DEVICE=rg40xxv` alongside `brick`, preserving `--lessui`
@@ -411,17 +430,19 @@ the app. No new boot runtime or vendor dependency for desktop or mobile.
    storage root and returns to the calling menu instead of running boot policy.
    Build it with `mise run handheld:build -- rg40xxv`, not the Brick
    binary: the firmware requires versioned ALSA imports for audio.
-2. Optional: a package task that stages just `retroflux-handheld` + `lib/` for
-   this repo (today `handheld-package.sh` makes a LessUI tool pak).
+2. Stage `retroflux-handheld`, its matching `Cores/` and required `lib/`
+   for the BaseOS payload. The existing stock packager doesn't copy `Cores/`.
+   Validate the target ABI rather than assuming the stock binary is sufficient.
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.
 
-### Runtime preferences (proposed, not implemented)
+### Runtime preferences
 
-`retroflux-handheld` should detect capabilities, not firmware names. Use
-OS-provided Vulkan on BaseOS or any other firmware only when a hardware GPU
-supports the required features and can present frames. A working loader or
+The sibling [Handheld renderer](https://github.com/nchapman/retroflux/blob/efa1540df3fbb94ab66b2100bd19b76811a82c52/docs/handheld.md#choose-a-renderer)
+already selects by capability, not firmware name. Use OS-provided Vulkan
+on BaseOS or any other firmware only when a hardware GPU supports the
+required features and can present frames. A working loader or
 CPU device (Lavapipe) isn't enough. Log why a renderer was skipped and fall
 back to GLES or a native backend such as MI_GFX where available. Don't bundle
 GPU drivers or change system graphics configuration.
@@ -429,10 +450,9 @@ GPU drivers or change system graphics configuration.
 Leave preferences unset for automatic selection. Launchers may supply defaults
 when hardware tests justify them, but preserve user overrides. For example,
 `export RETROFLUX_RENDERER="${RETROFLUX_RENDERER:-gles}"` would prefer GLES,
-not require it. Keep renderer, audio buffering, vsync and rotation independent
-(candidate variables: `RETROFLUX_RENDERER`, `RETROFLUX_AUDIO_BUFFER_MS`,
-`RETROFLUX_VSYNC`, `RETROFLUX_ROTATION`) rather than tying them to firmware
-flags such as `--onion` or `--lessui`.
+not require it. Keep proposed audio buffering, vsync and rotation preferences
+independent of the renderer rather than tying them to firmware flags such as
+`--onion` or `--lessui`.
 
 ## 10. Staged hardware plan
 
@@ -440,6 +460,22 @@ Host packaging, rollback, shui and headless ARM smoke tests exist. The gates
 below are per device and firmware, not a single family-wide sign-off. Use
 attended, separately approved trials with isolated games and saves. No boot
 changes, power tests or installs are implied by this plan.
+
+### Reference port and portability
+
+1. **RG40XX V on BaseOS.** Follow the [launch and recovery checks](docs/baseos.md#first-acceptance-checks)
+   on a dedicated spare card, not the stock Apps card. Prove supervised launch,
+   visible GLES output, safe audio, Pulse and orderly shutdown. Compare Vulkan
+   separately. No stock hook or OS modifications by Retroflux.
+2. **Device runtime.** Follow the [acceptance sequence](docs/architecture.md#delivery-and-acceptance):
+   physical controls and feedback, coordinated power and lifecycle, then
+   connectivity. Exercise failure paths in simulation before attended tests.
+3. **Brick portability.** Use stock provider fixtures throughout development,
+   then verify the same UI and client on the Brick with its own backends.
+   A successful port need not expose every feature. No result transfers to
+   stock Anbernic, the Plus or another H700 image without its own checks.
+
+### Additional gates for stock ports
 
 1. **Verify a full Apps session.** Observe a manual launch, game, Quit Game,
    MENU at the library root and a working stock menu afterwards. Check clean
@@ -507,5 +543,5 @@ changes, power tests or installs are implied by this plan.
 | Window/GLES setup | ~100 lines in shui | promote the app's `display.rs` to a retroflux crate and share |
 | First install | silent; shui arrives in the archive | extract shui first so it can show progress |
 | Family ids | `tg5040`, `rg35xxplus`, `miyoo` (handoff/toolchain/storage keys); model checks are separate | `brick/` — cosmetic rename |
-| No payload | fall through to stock (recovery) | power off |
+| No payload | use the verified fallback for that entry point; BaseOS has no stock menu to return to | one-shot recovery or orderly shutdown |
 | Project names | Retroflux Boot for launch and recovery; Retroflux Handheld for the SDL frontend | Device names identify build targets, not apps |

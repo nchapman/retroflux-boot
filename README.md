@@ -1,6 +1,8 @@
 # Retroflux Boot
 
-Retroflux Boot (`retroflux-boot`) launches **Retroflux Handheld** on stock Linux and handles updates and recovery. The frontend (`retroflux-handheld`) lives in the [Retroflux workspace](https://github.com/nchapman/retroflux). **shui** draws messages, progress bars and menus using the same UI library as the frontend.
+Retroflux Boot (`retroflux-boot`) is the device integration project for **Retroflux Handheld**. Today it provides stock Linux launchers, payload updates, recovery and one-shot boot screens (**shui**). The frontend lives in the [Retroflux workspace](https://github.com/nchapman/retroflux).
+
+**Next target: [BaseOS on the Anbernic RG40XX V](docs/baseos.md).** BaseOS handles the hardware and starts a frontend. Our [proposed device runtime](docs/architecture.md) will supervise Handheld and provide consistent controls, power management and connectivity. The TrimUI Brick will be the first portability test. Neither the runtime nor a BaseOS package ships yet.
 
 **Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot packages have been tested on simulated cards, not installed on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 
@@ -8,7 +10,7 @@ The [Miyoo Mini and Mini Plus scaffold](docs/miyoo.md) uses the `miyoo` family a
 
 On one Brick running stock 1.1.1, [temporary card hooks](docs/brick.md#standalone-card-trials) launched Retroflux directly and tested fallback to stock. They used `System/starts/retroflux.sh` without replacing `runtrimui.sh` or creating a `trimui/` application tree. The packaged hook handles controller readiness but doesn't yet reproduce the trials' audio, power and networking setup. The owner reported successful sleep and wake; [kernel suspend](docs/brick.md#power-and-suspend-investigation) was verified only under stock Apps.
 
-The [RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Game Boy library and returns to the vendor menu without changing startup.
+The [stock RG40XX V Apps trial](docs/rg40xxv.md#attended-apps-trial-not-a-boot-package) is separate from the Plus boot package. It runs the handheld frontend with an isolated Game Boy library and returns to the vendor menu without changing startup.
 
 ## Development
 

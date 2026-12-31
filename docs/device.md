@@ -8,10 +8,12 @@ includes both; the V is an Apps trial, not the RG35XX Plus boot target.
 Boot doesn't invoke the providers. The optional Bluetooth trial runs before
 the frontend; it isn't an in-game settings screen.
 
-This document describes the **existing v1 tools**. The [proposed device
-architecture](architecture.md) puts these operations behind a session adapter
-and adds a separate event and lifecycle contract. No streaming protocol or
-Handheld integration ships with v1.
+This document describes the **existing stock v1 tools**. The [proposed
+runtime](architecture.md#how-the-projects-connect) supervises Handheld and
+adds a separate event and lifecycle contract. Use the stock tools as fixtures
+and adapters where verified. The first [BaseOS backend](baseos.md) needs its
+own service and ownership checks; don't select the stock V script just because
+the model matches. No streaming protocol or Handheld integration ships with v1.
 
 ## Settings ownership
 

@@ -11,6 +11,13 @@ successful when the same Handheld build logic can offer the right controls,
 play a game and recover safely without knowing which vendor services exist.
 It needn't be the same executable, driver or set of features on every device.
 
+Start with [BaseOS on the RG40XX V](baseos.md). It gives us a supported
+frontend entry point and leaves normal device policy to us. Use the
+[TrimUI Brick](brick.md) as the first portability test: keep the same
+interaction and client even when firmware already owns a control. Treat
+[stock Anbernic](rg40xxv.md) as a separate compatibility target, not the
+template for the V or for other H700 handhelds.
+
 ## The boundary
 
 ```text
@@ -19,7 +26,7 @@ retroflux                                      retroflux-boot
 Shared frontend + player                       Boot / Apps launcher
   menus, overlays, game, saves                    selects verified profile and owner
            ↕                                      supplies launch context
-Handheld Session + device client  ←──────────→ Device session
+Handheld Session + device client  ←──────────→ Device runtime (supervisor)
   app intent, activity, audio       commands     shared policy and state
   input and presentation            + events             ↕
                                                Model + firmware + launch-mode backend
@@ -49,12 +56,19 @@ it doesn't supply UI code, game paths or its own version of the settings menu.
 
 ## One surface, several implementations
 
-Build the device session in Rust in **this repository**. Put the state machine
+Build the device runtime in Rust in **this repository**. Put the state machine
 and validation in a hardware-independent library. Give it small backends per
 capability, not a giant trait with dozens of dummy methods per model. For
 example, both the Brick and V can use a BlueZ adapter while their power paths
-remain unrelated. Use existing shell providers as adapters initially; replace
-individual operations where timing, reliability or ownership warrants it.
+remain unrelated. Reuse existing shell providers only in the environments
+where their dependencies and ownership have been verified.
+
+Separate **hardware** (panel geometry, physical controls, codec), **OS**
+(service interfaces, drivers, storage and shutdown) and **launch mode**
+(which services are already active and what exit means). Compose those facts
+into a backend for each capability. On the same V, a BaseOS session could own
+volume through ALSA while stock Apps delegates to a helper. Neither the model
+name nor the existence of a mixer alone tells us who can safely write it.
 
 Handheld sees a **snapshot, commands and events**. These are proposed semantics,
 not new v1 verbs. The client maintains a local cache. Rendering reads memory;
@@ -120,7 +134,25 @@ keep delegating or expose only observations.
 runtime.** Handheld should not need a checkout of `retroflux-boot` to build,
 or a new build to change a firmware workaround. A library linked into the app
 would put vendor dependencies and process lifetime in the emulator. A global
-daemon would add installation, discovery and shutdown problems. Instead:
+daemon would add installation, discovery and shutdown problems.
+
+For standalone ports, **the runtime starts Handheld, not the reverse**.
+It needs to establish safe output before playback and retain control of
+system buttons and teardown if the frontend fails. It is neither PID 1 nor a
+permanent service. The launcher stays responsible for the update and exit.
+
+```text
+BaseOS → System/launch_frontend.sh       prerequisites, update and rollback
+           └─ retroflux-device-session   device policy for one session
+                └─ retroflux-handheld    one frontend, many games
+```
+
+The launcher waits for the runtime. The runtime starts Handheld once, keeps
+its exit status distinct from protocol failures, reaps it, releases owned
+resources and returns to the launcher. Only then may the launcher swap a
+payload, show a recovery screen or request OS shutdown. Stock Apps can still
+run directly and return to their caller; participating Apps sessions use
+the same protocol without taking over delegated controls or shutdown.
 
 1. Keep the existing `--device` contract, including `RETROFLUX_DEVICE`,
    `RETROFLUX_STORAGE` and optional `RETROFLUX_READY`. A proposed launcher
@@ -128,14 +160,13 @@ daemon would add installation, discovery and shutdown problems. Instead:
    means **even when device integration is absent**. It grants no power
    authority. Shell still owns the actual outcome. Never infer mode from
    `--device`, the model, presence of a readiness marker or a process list.
-2. For participating packages, the launcher explicitly selects `apps` or
-   `standalone` via a new `RETROFLUX_DEVICE_SESSION` hint. Handheld starts
-   one adjacent `retroflux-device-session` child with private stdin/stdout
-   pipes once per frontend lifetime, not per game. No PATH lookup, shell
-   evaluation, listening socket or persistent installation. The child checks
-   the packaged profile against actual hardware and mode; a hint alone
-   never authorizes a write. Missing opt-in means no child. Leave `--local`,
-   `--lessui`, desktop and mobile unchanged.
+2. The launcher selects `apps` or `standalone` and the runtime checks the
+   packaged profile against actual hardware and mode before enabling writes.
+   Pass the client private inherited pipe descriptors, separate from standard
+   streams and logs. Only the intended peers retain the endpoints. No PATH
+   lookup, shell evaluation or listening socket. Handheld never discovers or
+   spawns a supervisor. Without a session, existing direct launches use the
+   no-device client. Leave `--local`, `--lessui`, desktop and mobile unchanged.
 3. Use bounded newline-delimited JSON for the proposed **session protocol**.
    Negotiate a version and initial snapshot before commands. Define the wire
    schema and public example transcripts here; consume versioned fixtures
@@ -163,15 +194,23 @@ a request to pause *before* suspend need notifications and an acknowledgement
 path. They should not require a process per frame or an indefinitely running
 shell loop. `shui` stays a one-shot boot UI, never the event broker.
 
-**Failure boundary:** the companion is optional for play, never the only
-thermal, battery or forced-shutdown protection. No handshake may delay the
-first presentation. On loss, drop pending authority, clear stale controls,
-keep the last safe output or stay muted and continue where safe. If already
-preparing for sleep, remain paused and surface a recovery action, not an
-assumed wake. Never place safety-critical boot work in an optional child.
-Where safety depends on a verified independent owner, establish it before
-launch and keep it through updates, crashes and teardown. If that's impossible,
-refuse standalone support. Don't fall through to a second UI mid-session.
+**Failure boundary:** distinguish a missing feature from a missing owner.
+
+- An optional provider failure clears stale controls, not the game. Discover
+  optional features asynchronously; don't gate first presentation on a radio
+  or protocol round trip. A stock Apps session with independent owners may
+  continue without device integration.
+- A standalone profile that requires supervision must not launch without it.
+  On peer loss, cancel pending commands and suspend tickets. If the runtime
+  dies, Handheld inhibits play, checkpoints where possible and exits. The
+  launcher must verify the session has stopped before touching the payload.
+  If Handheld dies, the runtime restores safe output and returns failure.
+  Never infer a wake, successful save or normal exit from EOF. Avoid respawn
+  loops, including [BaseOS init re-entry](baseos.md#handoff-and-recovery).
+- Neither process may be the sole thermal, low-battery or forced-shutdown
+  protection. Verify independent protection through updates, crashes and
+  teardown or refuse standalone support. Never start a second UI over a
+  running game.
 
 ## What changes in Retroflux
 
@@ -283,6 +322,7 @@ or omit. A successful shell command isn't proof of physical behavior.
 
 | Evidence today | How the same surface should behave |
 | --- | --- |
+| [BaseOS on the V](baseos.md): upstream documents frontend-initiated suspend, not yet tested by Retroflux | Build the reference backend here. Verify button ownership, emergency protection and recovery before enabling coordinated sleep. |
 | [Brick Apps](brick.md#what-a-stock-apps-launch-inherits): stock helpers and overlay; `mem` observed in an earlier Apps run | Delegate existing controls; no second overlay or Power listener. Confirm the effect before advertising writes. |
 | [Brick standalone](brick.md#standalone-card-trials): early hook skips setup; matching stock mixer state took two initialization steps and a volume request | Establish safe prerequisites before playback. Owner reports sleep/wake worked; verify the actual sleep stage and recovery before claiming coordination. |
 | [RG40XX V Apps](rg40xxv.md#open-power-during-an-apps-session): vendor shortcuts, short Power tap ineffective, direct `mem` possible | Expose verified shortcuts or read-only state. Do not advertise coordinated sleep while hold/low-battery ownership is unresolved. This isn't evidence for the Plus. |
@@ -299,13 +339,14 @@ hardware sign-off.
 
 ## Delivery and acceptance
 
-1. **Prove the seam without changing hardware.** Specify versioned examples
-   for discovery, one observation and one ordered update. Build a fake and a
-   v1 read-only adapter here; use a fake client in Handheld. Deliver the same
-   battery and connection view on Brick and V, including absent, old, slow,
-   malformed and disconnected helpers. No startup wait or frame-loop I/O.
-2. **One end-to-end write.** Test a reversible level change with the same UI
-   under a simulated full backend, Brick delegation and V shortcut-only mode.
+1. **Prove the BaseOS handoff.** Start with the [V launch checks](baseos.md#first-acceptance-checks).
+   Test startup, both process failure directions and clean exit before adding
+   controls. Use a scripted backend, a fake client and read-only Brick v1
+   fixtures from the start to catch assumptions about H700 or BaseOS.
+2. **Build the reference runtime.** Deliver battery status, brightness,
+   volume, physical shortcuts, persistence and overlays. Specify versioned
+   examples for discovery, observations and ordered changes. Compare a
+   writable backend with delegated Brick and shortcut-only stock V fixtures.
    Exercise rapid repeats, external changes, route loss, timeout after apply,
    duplicate feedback and relaunch. Confirm actual sound or brightness, not
    just a JSON value. Don't enable unverified writes by default.
@@ -314,13 +355,12 @@ hardware sign-off.
    blocked audio, late acknowledgement, helper death, duplicate wake and
    interrupted shutdown. Assert no frames advance while inhibited, no lost
    pause, no second suspend and no partial save reported as complete. Then
-   perform [attended tests](brick.md#next-attended-power-checks) per mode.
-4. **Grow by capability, not by firmware fork.** Add network and accessory
-   workflows as operations become verifiable. Exercise packaging, optional
-   helper loss, version skew and rollback in the existing sandbox. Compare
-   launch time, idle wakeups, battery drain and audible recovery against
-   stock. Promote a port only after the [hardware gates](../PLAN.md#10-staged-hardware-plan).
-
-The first deliverable is a read-only screen and a tested contract, **not** a
-replacement power daemon. The test of the design is whether the second device
-uses the same client and UI while honestly offering fewer capabilities.
+   perform separately approved [attended tests](../PLAN.md#11-verification-criteria) per mode.
+4. **Add connectivity.** Exercise late radio startup, saved networks, lease
+   renewal, pairing, headset loss and controller hotplug. Don't confuse a
+   connected device with a working stream or gamepad.
+5. **Port the runtime to the Brick.** Keep the same client and UI, substituting
+   verified stock mechanisms and omitting unsupported operations. Compare idle
+   wakeups, battery drain and audible recovery against stock. Exercise version
+   skew and rollback in the sandbox. Require separate [hardware sign-off](../PLAN.md#10-staged-hardware-plan)
+   for each OS and model, including stock Anbernic.

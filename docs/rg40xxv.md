@@ -1,6 +1,10 @@
 # Anbernic RG40XX V: launcher and hardware audit
 
-**Use the Apps menu first.** This image also has a TF1 launcher override,
+**Stock firmware audit.** The [BaseOS reference port](baseos.md) targets the
+same hardware on a different OS. These launcher, helper and graphics findings
+apply only to the inspected stock environment.
+
+**On stock, use the Apps menu first.** This image also has a TF1 launcher override,
 but the menu appears to handle some hardware policy itself. Verify what
 replaces it during an app session before replacing it at boot.
 

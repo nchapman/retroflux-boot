@@ -5,6 +5,11 @@ Apps](#retroflux-under-stock-apps) and [standalone card trials](#standalone-card
 The packaged boot runner hasn't run on this device. Recheck the hook on other
 firmware versions.
 
+The Brick is the first portability test for the [device runtime](architecture.md)
+after [BaseOS on the RG40XX V](baseos.md). Use the stock observations below
+to test delegation: the same Handheld client must work without taking over
+`keymon` or duplicating vendor shortcuts and overlays.
+
 ## Where to enter and how to return
 
 `procd` is PID 1. `/etc/inittab` starts the OpenWrt init sequence. The last
