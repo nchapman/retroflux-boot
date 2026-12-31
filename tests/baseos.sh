@@ -52,7 +52,19 @@ EOF
 	cat >"$trial/retroflux-device-session" <<'EOF'
 #!/bin/sh
 set -eu
+if [ "$1" = restore-panel ]; then
+    echo restore-panel >>/record/calls
+    [ ! -f /record/fail-panel ] || exit 1
+    rm "$HOME/panel-lease"
+    exit 0
+fi
 [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
+if [ "$1" = library ]; then
+    [ "$RETROFLUX_TRIAL_PANEL" = 1 ]
+    if [ -f /record/dim ]; then echo '50 49' >"$HOME/panel-lease"; fi
+else
+    [ -z "${RETROFLUX_TRIAL_PANEL-}" ]
+fi
 [ "$(cat "$RETROFLUX_STORAGE/ROMs/pulse/Pulse.pulse")" = x ]
 [ "$HOME" = "$TMPDIR" ] && [ "$HOME" = "$XDG_CACHE_HOME" ] || exit 1
 [ "$RETROFLUX_READY" = "$HOME/ready" ]
@@ -88,6 +100,35 @@ baseos_tests() {
 	echo library >"$ram/request"
 	boot || fail 'library failed'
 	called 'session library rg40xxv vulkan instant'
+	absent restore-panel
+
+	baseos_fixture 'crash after dimming'
+	echo library >"$ram/request"
+	touch "$fixture/record/"{dim,crash}
+	rc=0
+	boot || rc=$?
+	[[ $rc == 139 ]] || fail 'lost dimmed child failure'
+	called 'restore-panel'
+	called 'SPK off'
+	[[ ! -e $ram/panel-lease ]] || fail 'panel still leased'
+
+	baseos_fixture 'mixer failure does not skip panel recovery'
+	echo library >"$ram/request"
+	touch "$fixture/record/"{dim,crash,fail-mixer}
+	rc=0
+	boot || rc=$?
+	[[ $rc == 1 ]] || fail 'lost mixer failure after dimming'
+	called 'restore-panel'
+	[[ ! -e $ram/panel-lease ]] || fail 'mixer failure left panel leased'
+
+	baseos_fixture 'failed panel restore'
+	echo library >"$ram/request"
+	touch "$fixture/record/"{dim,fail-panel,crash}
+	rc=0
+	boot || rc=$?
+	[[ $rc == 1 ]] || fail 'lost panel restore failure'
+	called 'SPK off'
+	grep -q 'panel restoration failed' "$ram/log" || fail 'missing panel diagnostic'
 
 	baseos_fixture 'speaker probe crash'
 	echo speaker >"$ram/request"

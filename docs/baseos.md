@@ -162,6 +162,35 @@ charging, passed pause, preview and load, restored the library and exited 0.
 The probe doesn't verify pause header pixels. Discharge and unplug behavior
 on the physical V remain untested; the USB cable also carries ADB.
 
+### Session brightness
+
+Only `library` opts into [the brightness exchange](architecture.md#brightness-trial).
+In the library use Start → L → Device, then Left or Right. The trial
+borrows the internal LCD at its observed starting value of **50**.
+Logical 0–10 maps to **40–50**, not off to full power. This is a deliberately
+narrow test range, not a calibration or persistent preference. Don't run
+with HDMI, a second panel controller or a different starting level.
+
+[BaseOS charger-wait](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/src/charger-wait.c)
+shows the LCD 0 ioctl ABI on `/dev/disp`. The trial never blanks the
+screen. The supervisor records the before/after pair in a RAM lease before
+writing and narrows it to the confirmed level after readback. The shell
+runs `restore-panel` after supervisor exit, independently of mixer cleanup.
+If a lease remains or restoration fails, stop and inspect the panel and
+logs. Do not clear RAM or rearm. An unexpected level isn't overwritten.
+This does not protect against losing the launcher itself or power.
+
+On the V, a RAM probe read back every step from 50 to 40 and restored 50.
+A temporary Handheld build supplied scripted keyboard events to its input
+handler: Start, L, Left, Left, Right. The client logged 10 → 9 → 8 → 9,
+the framebuffer showed **Brightness 9 / 10** and the display driver reported
+49. Killing the supervisor returned 137, stopped Handheld and restored 50.
+Both uninstrumented muted Pulse probes passed pause, preview and load.
+They reported 58.6 and 58.7 fps, zero and one stall respectively, and no
+underruns. TF1 write counters didn't change.
+Physical controls, visible luminance, usability of the range and unplugged
+behavior still need an attended check.
+
 ### What the hardware showed
 
 | Test | Observed |

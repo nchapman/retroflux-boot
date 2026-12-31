@@ -2,8 +2,9 @@
 
 **Proposal, not shipped.** This is the target architecture for Linux handhelds.
 [Protocol v1](device.md) and the [launch contract](../PLAN.md#6-environment-contract-exported-before-launchsh)
-are the existing package interfaces. The [BaseOS battery trial](#read-only-battery-trial)
-exercises a first, read-only part of the separate session protocol.
+are the existing package interfaces. The BaseOS trial exercises
+[read-only battery](#read-only-battery-trial) and [session brightness](#brightness-trial)
+over a separate private protocol.
 The [Brick trials](brick.md#standalone-card-trials)
 are evidence for the design, not a new installer.
 
@@ -241,9 +242,33 @@ Each request samples the [BaseOS battery](../session/src/battery.rs) anew.
 reports Charging, not just that a USB cable is attached. Absent hardware,
 invalid levels and unknown status return `null`; the next request can retry.
 Ignore additional fields. An unsupported version or request, bad framing or
-lost peer ends the exchange, not the frontend. There are no deltas, commands,
-notifications, writes or power authority. Do not extend this polling path to
-handle time-sensitive events; those still require the negotiated session above.
+lost peer ends the exchange, not the frontend. There are no notifications or
+power authority. Do not extend this polling path to handle time-sensitive
+events; those still require the negotiated session above.
+
+### Brightness trial
+
+Only the interactive BaseOS trial grants `RETROFLUX_SESSION_BRIGHTNESS=1`.
+Battery and brightness workers serialize entire exchanges on the same
+stream. The [brightness transcript](../session/tests/fixtures/brightness-v1.jsonl)
+alternates requests and replies. IDs start at 1, advance by one for each
+brightness request and must match the reply. Battery does not consume IDs.
+
+```jsonl
+{"v":1,"id":1,"get":"brightness"}
+{"v":1,"id":1,"brightness":{"level":10,"max":10}}
+{"v":1,"id":2,"set":"brightness","level":9}
+{"v":1,"id":2,"brightness":{"level":9,"max":10}}
+```
+
+Levels are absolute integers from 0 through a positive maximum, not
+percentages. Read first. The [provider](../session/src/panel.rs) checks
+the previous level, accepts only an adjacent step and reads back the result.
+A null brightness means unavailable, never a confirmed write. A failed
+adjustment disables the trial provider; a read retry cannot re-enable it.
+No automatic retries or queued adjustments. A 500 ms exchange timeout retires
+the client stream, not necessarily an in-flight ioctl. The launcher still
+[checks for recovery](baseos.md#session-brightness) after the supervisor exits.
 
 ## What changes in Retroflux
 

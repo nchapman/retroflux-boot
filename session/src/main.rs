@@ -1,6 +1,7 @@
 //! One Linux frontend, with a hard deadline for disposable trial data only.
 
 mod battery;
+mod panel;
 mod protocol;
 
 use std::{
@@ -15,10 +16,19 @@ use std::{
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let (probe, seconds) = match args.as_slice() {
+        [mode] if mode == "restore-panel" => {
+            return match panel::restore() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("session: cannot restore brightness: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         [mode] if mode == "probe" => (true, 30),
         [mode] if mode == "library" => (false, 90),
         _ => {
-            eprintln!("usage: retroflux-device-session probe|library");
+            eprintln!("usage: retroflux-device-session probe|library|restore-panel");
             return ExitCode::from(2);
         }
     };
@@ -59,9 +69,18 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
     };
     let (server, client) = UnixStream::pair()?;
     let fd = client.as_raw_fd();
+    let panel = !probe && env::var("RETROFLUX_TRIAL_PANEL").as_deref() == Ok("1");
     // SAFETY: still single-threaded; no environment references are live.
     // Our pre_exec calls execv directly, before Command applies any env edits.
-    unsafe { env::set_var("RETROFLUX_SESSION_FD", fd.to_string()) };
+    unsafe {
+        env::set_var("RETROFLUX_SESSION_FD", fd.to_string());
+        env::remove_var("RETROFLUX_TRIAL_PANEL");
+        if panel {
+            env::set_var("RETROFLUX_SESSION_BRIGHTNESS", "1");
+        } else {
+            env::remove_var("RETROFLUX_SESSION_BRIGHTNESS");
+        }
+    }
     let mut child = match launch(probe, signals, fd) {
         Ok(child) => child,
         Err(error) => {
@@ -72,11 +91,14 @@ fn supervise(probe: bool, seconds: u32) -> io::Result<u8> {
 
     drop(client);
     // Spawn after fork with the supervision signals still blocked. This
-    // optional worker owns only the socket and read-only battery samples;
-    // a stuck provider must never delay child reaping or the trial deadline.
+    // optional worker never owns the child deadline. The launcher restores
+    // the panel independently after the entire supervisor has exited.
     if let Err(error) = std::thread::Builder::new()
         .name("device-status".into())
-        .spawn(move || protocol::serve(server, battery::baseos))
+        .spawn(move || {
+            let display = if panel { panel::baseos() } else { None };
+            protocol::serve(server, battery::baseos, display);
+        })
     {
         eprintln!("session: status unavailable: {error}");
     }

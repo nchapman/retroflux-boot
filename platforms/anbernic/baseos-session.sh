@@ -81,14 +81,22 @@ export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE="$ram/card"
 # Prefer hardware Vulkan with GLES fallback. Avoid blocking play on Reveal redraws.
 export RETROFLUX_RENDERER=vulkan RETROFLUX_GAME_TRANSITION=instant
 export RETROFLUX_READY="$ram/ready" RETROFLUX_LAUNCH_LOG=1
+[ ! -e "$ram/panel-lease" ] || exit 1
+if [ "$mode" = library ]; then export RETROFLUX_TRIAL_PANEL=1; fi
 finish() {
 	status=$?
 	trap '' HUP INT TERM
 	trap - EXIT
 	restore || {
 		echo 'Retroflux: mixer restoration failed' >&2
-		exit 1
+		status=1
 	}
+	# The worker arms recovery in RAM before its first panel write. Keep
+	# cleanup outside the supervisor so its death cannot skip restoration.
+	if [ -e "$ram/panel-lease" ] && ! ./retroflux-device-session restore-panel; then
+		echo 'Retroflux: panel restoration failed' >&2
+		status=1
+	fi
 	exit "$status"
 }
 # A foreground wait defers these traps until the supervisor has returned.
