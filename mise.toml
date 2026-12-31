@@ -18,6 +18,7 @@ run = "cargo build --locked --workspace"
 [tasks.test]
 description = "Run all headless tests, including both isolated boot matrices"
 depends = [
+  "baseos:test",
   "bluetooth:test",
   "boot:test",
   "boot:busybox",
@@ -58,7 +59,7 @@ run = '''
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tools/compose.sh "$work" >/dev/null
-shellcheck "$work"/boot-*.sh "$work"/retroflux-device-* platforms/anbernic/Retroflux.sh platforms/trimui/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
+shellcheck "$work"/boot-*.sh "$work"/retroflux-device-* platforms/anbernic/Retroflux.sh platforms/anbernic/baseos-*.sh platforms/trimui/Retroflux.sh platforms/miyoo/launch.sh tools/*.sh payload/*.sh tests/*.sh tests/docker/*.sh
 '''
 
 [tasks.check]
@@ -74,6 +75,14 @@ run = [{ task = "check" }, { task = "shui:check" }, { task = "shui:smoke" }]
 [tasks.compose]
 description = "Compose standalone boot scripts and model-specific device providers"
 run = "tools/compose.sh"
+
+[tasks."baseos:test"]
+description = "Test staging a BaseOS trial in a temporary directory"
+run = "tests/test-baseos-trial.sh"
+
+[tasks."session:build"]
+description = "Cross-compile the trial session supervisor for AArch64"
+run = "tools/build.sh session"
 
 [tasks."bluetooth:test"]
 description = "Exercise the native helper against a private BlueZ test bus"

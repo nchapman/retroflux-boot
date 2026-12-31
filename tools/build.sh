@@ -4,9 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 
 case ${1:-build} in
-build | check | bluetooth) mode=${1:-build} ;;
+build | check | bluetooth | session) mode=${1:-build} ;;
 *)
-	echo 'Usage: tools/build.sh [build|check|bluetooth]' >&2; exit 2
+	echo 'Usage: tools/build.sh [build|check|bluetooth|session]' >&2; exit 2
 	;;
 esac
 
@@ -41,7 +41,7 @@ export PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu="$sysroot"
 export PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu="$sysroot/usr/lib/pkgconfig"
 export PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=''
 
-if [ "$mode" != check ]; then
+if [ "$mode" != check ] && [ "$mode" != session ]; then
 	# Both firmwares ship GIO. Link against the older Brick ABI.
 	gio=$(PKG_CONFIG_SYSROOT_DIR="$sysroot" PKG_CONFIG_LIBDIR="$sysroot/usr/lib/pkgconfig" \
 		PKG_CONFIG_PATH='' pkg-config --cflags --libs gio-2.0)
@@ -50,14 +50,19 @@ if [ "$mode" != check ]; then
 	if [ "$mode" = bluetooth ]; then exit 0; fi
 fi
 
-set -- --locked --release --target "$target" --target-dir "$out/cargo" -p shui
+set -- --locked --release --target "$target" --target-dir "$out/cargo"
 if [ "$mode" = check ]; then
-	exec cargo clippy "$@" --all-targets -- -D warnings
+	exec cargo clippy "$@" --workspace --all-targets -- -D warnings
 fi
 
 # Keep GCC's startup files but use LLD: the SDK's ld rejects Rust's AArch64 notes.
 ln -sf "$(rustc --print target-libdir)/../bin/rust-lld" "$out/linker/ld"
-cargo rustc "$@" --bin shui -- -C "link-arg=-B$out/linker" -C strip=symbols
+if [ "$mode" = session ]; then
+	cargo rustc "$@" -p retroflux-device-session --bin retroflux-device-session -- -C "link-arg=-B$out/linker" -C strip=symbols
+	cp "$out/cargo/$target/release/retroflux-device-session" dist/
+	exit 0
+fi
+cargo rustc "$@" -p shui --bin shui -- -C "link-arg=-B$out/linker" -C strip=symbols
 cp "$out/cargo/$target/release/shui" dist/shui
 ln -sfn "$sysroot" "$out/sysroot"
 echo dist/shui

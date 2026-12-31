@@ -15,7 +15,7 @@ tools/compose.sh "$work/dist" >/dev/null
 # are fixtures. Copy regular utilities rather than exposing all of /usr/bin.
 bin=$work/bin
 mkdir "$bin"
-for tool in sh cat grep ln mkdir rm mv cp chmod cmp tar gzip date mktemp strings dirname; do
+for tool in sh cat grep ln mkdir rm mv cp chmod cmp tar gzip date mktemp strings dirname env; do
 	cp -L "$(type -P "$tool")" "$bin/$tool"
 done
 # Exercise the real ash interpreter (including RAM re-exec), tar and binary
@@ -196,6 +196,9 @@ boot() {
 	if [[ $entry == /retroflux-device ]]; then
 		args+=(--ro-bind "$work/dist/retroflux-device-$device" "$entry"
 			--ro-bind-try "$fixture/retroflux-bt" /retroflux-bt)
+	fi
+	if [[ $entry == /mnt/sdcard/System/launch_frontend.sh ]]; then
+		args+=(--ro-bind "$fixture/bin" /usr/bin --ro-bind "$fixture/run" /run)
 	fi
 	if [[ -d $fixture/etc ]]; then
 		args+=(--bind "$fixture/tmp" /tmp --ro-bind "$fixture/etc" /etc)
@@ -730,6 +733,8 @@ EOF
 
 # shellcheck source=tests/device.sh
 source tests/device.sh
+# shellcheck source=tests/baseos.sh
+source tests/baseos.sh
 
 if (($# == 0)); then set -- tg5040 rg35xxplus rg40xxv miyoo; fi
 for family in "$@"; do
@@ -749,6 +754,7 @@ for family in "$@"; do
 		device=rg40xxv
 		app_tests
 		device_tests
+		baseos_tests
 		;;
 	miyoo) miyoo_tests ;;
 	*)

@@ -1,0 +1,144 @@
+#!/bin/bash
+# Sourced by run-boot.sh, which supplies sd, card and fixture; boot runs in Bubblewrap.
+# shellcheck disable=SC2154
+baseos_fixture() {
+	fresh "BaseOS $1"
+	entry=$sd/System/launch_frontend.sh
+	trial=$card/.retroflux/baseos-trial
+	ram=$fixture/tmp/retroflux-trial
+	mkdir -p "$card/System" "$trial"/{lib,Cores} "$ram" "$fixture"/{bin,etc,run} \
+		"$fixture/sys/class/graphics/fb0" "$fixture/sys/class/switch/"{extcon0,hdmi} \
+		"$fixture/proc/asound/card0/pcm0p/sub0"
+	cp platforms/anbernic/baseos-trial.sh "$fixture$entry"
+	cp platforms/anbernic/baseos-session.sh "$trial/session.sh"
+	touch "$trial"/{lib/libSDL2-2.0.so.0,Cores/retroflux_pulse_libretro.so,retroflux-handheld}
+	chmod +x "$trial/retroflux-handheld"
+	printf '%s\n' BASEOS=1 BASEOS_VERSION=1.7.2 BASEOS_TARGET=rg40xxv BASEOS_PANEL_ROTATION_CCW=0 >"$fixture/etc/baseos-release"
+	echo 640,960 >"$fixture/sys/class/graphics/fb0/virtual_size"
+	echo HEADPHONE=0 >"$fixture/sys/class/switch/extcon0/state"
+	echo HDMI=0 >"$fixture/sys/class/switch/hdmi/state"
+	echo closed >"$fixture/proc/asound/card0/pcm0p/sub0/status"
+	echo audiocodec >"$fixture/proc/asound/card0/id"
+	printf '%s\n' '/dev/mmcblk1p1 /mnt/sdcard vfat rw,noatime 0 0' 'tmpfs /tmp tmpfs rw 0 0' \
+		'tmpfs /data tmpfs rw 0 0' >"$fixture/proc/mounts"
+	echo probe >"$ram/request"
+	cat >"$fixture/bin/unshare" <<'EOF'
+#!/bin/sh
+[ "$1 $2 $3" = '-m --propagation private' ] || exit 1
+shift 3
+echo private >>/record/calls
+exec "$@"
+EOF
+	cat >"$fixture/bin/mount" <<'EOF'
+#!/bin/sh
+echo "private mount $*" >>/record/calls
+[ ! -f /record/fail-private ]
+EOF
+	cat >"$fixture/bin/amixer" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = '-c 0' ] || exit 1
+case $3 in
+sget)
+    if [ "$4" = 'lineout volume' ]; then echo 'Mono: 31 [100%]'
+    elif [ "$4" = SPK ] && [ -e /record/speaker-on ]; then echo 'Mono: Playback [on]'
+    else echo 'Mono: Playback [off]'; fi;;
+-q)
+    echo "mixer $*" >>/record/calls
+    [ ! -e /record/fail-mixer ] || exit 1
+    if [ "$5 $6" = 'SPK off' ]; then rm -f /record/speaker-on; fi;;
+*) exit 1;;
+esac
+EOF
+	cat >"$trial/retroflux-device-session" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
+[ "$(cat "$RETROFLUX_STORAGE/ROMs/pulse/Pulse.pulse")" = x ]
+[ "$HOME" = "$TMPDIR" ] && [ "$HOME" = "$XDG_CACHE_HOME" ] || exit 1
+[ "$RETROFLUX_READY" = "$HOME/ready" ]
+[ "$LD_LIBRARY_PATH" = "$PWD/lib" ]
+[ "$ALSA_CONFIG_PATH" = "$HOME/alsa.conf" ]
+[ -f used.sh ] && [ ! -e /mnt/sdcard/System/launch_frontend.sh ] || exit 1
+echo "session $* $RETROFLUX_DEVICE $RETROFLUX_RENDERER" >>/record/calls
+if [ -e /record/interrupt ]; then
+    : >/record/speaker-on
+    [ -f /boot-under-test ] && [ "$PPID" -gt 1 ] || exit 1
+    kill -TERM "$PPID"
+fi
+if [ -e /record/crash ]; then : >/record/speaker-on; exit 139; fi
+EOF
+	chmod +x "$fixture/bin/"* "$trial/retroflux-device-session"
+}
+
+baseos_tests() {
+	local trial ram fault rc
+	baseos_fixture 'one shot'
+	boot || fail 'probe failed'
+	called 'private mount -t tmpfs -o size=1m,nosuid,nodev,noexec tmpfs /data'
+	called 'session probe rg40xxv gles'
+	absent poweroff
+	absent 'mixer '
+	grep -qx 0 "$ram/status" || fail 'missing successful status'
+	grep -qF 'ttable.0.0 0.0' "$ram/alsa.conf" || fail 'unmuted probe'
+	mv "$trial/used.sh" "$fixture$entry"
+	if boot; then fail 'request replayed'; fi
+	absent session
+
+	baseos_fixture 'interactive library'
+	echo library >"$ram/request"
+	boot || fail 'library failed'
+	called 'session library rg40xxv gles'
+
+	baseos_fixture 'speaker probe crash'
+	echo speaker >"$ram/request"
+	touch "$fixture/record/crash"
+	rc=0
+	boot || rc=$?
+	[[ $rc == 139 && $(<"$ram/status") == 139 ]] || fail 'lost child failure'
+	called 'session probe rg40xxv gles'
+	grep -qF 'ttable.0.0 0.25' "$ram/alsa.conf" || fail 'missing attenuation'
+	before 'SPK off' 'LINEOUT off'
+	before 'LINEOUT off' 'lineout volume 31'
+	absent poweroff
+
+	baseos_fixture 'interrupted session shell'
+	touch "$fixture/record/interrupt"
+	rc=0
+	boot || rc=$?
+	[[ $rc == 143 ]] || fail 'lost session interruption'
+	called 'SPK off'
+
+	baseos_fixture 'failed mixer restore'
+	touch "$fixture/record/crash" "$fixture/record/fail-mixer"
+	rc=0
+	boot || rc=$?
+	[[ $rc == 1 && $(<"$ram/status") == 1 ]] || fail 'lost mixer failure'
+	grep -q 'mixer restoration failed' "$ram/log" || fail 'no mixer diagnostic'
+	absent 'lineout volume 31'
+
+	for fault in fallback stacked shutdown storage unarmed wrong-model bad-request unshare missing-sdl headphones busy active; do
+		baseos_fixture "$fault"
+		case $fault in
+		fallback) echo '/dev/mmcblk0p7 /mnt/sdcard vfat rw,noatime 0 0' >"$fixture/proc/mounts" ;;
+		stacked) echo '/dev/mmcblk0p7 /mnt/sdcard vfat rw,noatime 0 0' >>"$fixture/proc/mounts" ;;
+		shutdown) touch "$fixture/run/baseos-shutting-down" ;;
+		storage) echo host >"$fixture/run/usb-storage-device" ;;
+		unarmed) rm "$ram/request" ;;
+		wrong-model) echo BASEOS_TARGET=rg35xxplus >"$fixture/etc/baseos-release" ;;
+		bad-request) echo unknown >"$ram/request" ;;
+		unshare) touch "$fixture/record/fail-private" ;;
+		missing-sdl) rm "$trial/lib/libSDL2-2.0.so.0" ;;
+		headphones) echo HEADPHONE=1 >"$fixture/sys/class/switch/extcon0/state" ;;
+		busy) echo RUNNING >"$fixture/proc/asound/card0/pcm0p/sub0/status" ;;
+		active) touch "$fixture/record/speaker-on" ;;
+		esac
+		if boot; then fail 'unsafe launch'; fi
+		absent session
+		absent 'mixer '
+		absent poweroff
+		case $fault in
+		fallback | stacked | shutdown | storage) [[ -f $fixture$entry ]] || fail 'touched unavailable card' ;;
+		*) [[ -f $trial/used.sh ]] || fail 'left launcher armed' ;;
+		esac
+	done
+}

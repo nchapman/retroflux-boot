@@ -432,9 +432,10 @@ vendor dependency for desktop or mobile.
    storage root and returns to the calling menu instead of running boot policy.
    Build it with `mise run handheld:build -- rg40xxv`, not the Brick
    binary: the firmware requires versioned ALSA imports for audio.
-2. Stage `retroflux-handheld`, its matching `Cores/` and required `lib/`
-   for the BaseOS payload. The existing stock packager doesn't copy `Cores/`.
-   Validate the target ABI rather than assuming the stock binary is sufficient.
+2. The [live BaseOS trial](docs/baseos.md#live-trial-on-172) stages Handheld,
+   the matching Pulse core, SDL2 and a bounded supervisor with
+   `tools/baseos-trial.sh`. This is a disposable diagnostic, not an update
+   package. The existing stock packager doesn't copy `Cores/`.
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.
@@ -466,9 +467,10 @@ changes, power tests or installs are implied by this plan.
 ### Reference port and portability
 
 1. **RG40XX V on BaseOS.** Follow the [launch and recovery checks](docs/baseos.md#first-acceptance-checks)
-   on a dedicated spare card, not the stock Apps card. Prove supervised launch,
-   visible GLES output, safe audio, Pulse and orderly shutdown. Compare Vulkan
-   separately. No stock hook or OS modifications by Retroflux.
+   on a dedicated spare card, not the stock Apps card. Live launch, framebuffer
+   capture, Pulse, PCM playback and interruption were exercised; confirm panel,
+   sound and controls in person. Cold boot and orderly shutdown remain separate
+   gates. No stock hook or OS modifications by Retroflux.
 2. **Device runtime.** Follow the [acceptance sequence](docs/architecture.md#delivery-and-acceptance):
    physical controls and feedback, coordinated power and lifecycle, then
    connectivity. Exercise failure paths in simulation before attended tests.

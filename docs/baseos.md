@@ -2,7 +2,8 @@
 
 **First reference target, not an installation guide.** We reviewed upstream
 [BaseOS v1.7.2](https://github.com/pvaibhav/BaseOS/tree/v1.7.2) (`420a9df`).
-No Retroflux package or hardware result exists for this combination yet.
+A [disposable live trial](#live-trial-on-172) reached the library and ran Pulse
+through BaseOS's own frontend handoff. This is not a persistent boot package.
 The [RG40XX V Apps trials](rg40xxv.md) used a different OS.
 
 ## Why start here?
@@ -73,6 +74,98 @@ Roms/  Bios/  Saves/               outside the payload swap
   surviving session before recovery, and offer one-shot `shui` recovery or a
   safe shutdown. Never loop through fresh game launches or assume a stock UI.
 
+## Live trial on 1.7.2
+
+**Development only.** One RG40XX V, BaseOS 1.7.2 already running with ADB,
+TF2 a dedicated empty FAT32 card. No reboot, OS installation or cold-start
+measurement. The [launcher](../platforms/anbernic/baseos-trial.sh) and
+[session setup](../platforms/anbernic/baseos-session.sh) exercise only the
+first part of the design above. They neither update nor power off the device.
+Do not use the hard-deadline supervisor with real games or saves.
+
+### Host staging
+
+Build Handheld separately at `a48cd8a` on `handheld/baseos` using the V
+runtime libraries for linking and `mise run handheld:build -- rg40xxv`.
+Use the [CI-pinned sibling](../.github/workflows/check.yml) for the boot workspace's
+shui dependency, **not** the newer Handheld checkout. With the V build
+directory in `PAYLOAD` and the pinned toolchain sysroot in `SYSROOT`:
+
+```sh
+mise run session:build
+stage=$(mktemp -d)
+tools/baseos-trial.sh "$PAYLOAD" "$SYSROOT/usr/lib/libSDL2-2.0.so.0" \
+  dist/retroflux-device-session "$stage/baseos"
+```
+
+This stages files on the **host** only. The helper checks ELF class, byte
+order and machine, not provenance or ABI compatibility. Supply trusted inputs.
+The tested AArch64 SDL2 2.26.1 came from the [Brick SDK](../tools/build.sh)
+(SHA-256 `8c4fa7cf9a2a73f776e2bdbc7797dcb3dbc268c3d58237435901f4184b6460e1`).
+The device supplied the loader, libc, versioned ALSA, EGL and GPU drivers.
+Don't redistribute captured libraries. Keep the matching Pulse core beside
+Handheld under `Cores/`. The helper never creates `System/`. It requires a new directory and writes
+`launch_frontend.sh` last. If forcibly killed, inspect and discard that host
+stage; don't deploy a partial tree or reuse its path.
+
+### One handoff, not an installer
+
+- Check physical card identity and `/proc/mounts` before each transfer.
+  Require `/dev/mmcblk1p1` at `/mnt/sdcard`, RAM at `/tmp`, idle audio, no
+  headphones/HDMI, no maintenance, migration, startup sound, pending update,
+  installer, existing frontend or prior trial. Never use the TF1 fallback.
+  The test used an already initialized system with unchanged TF1 block
+  write and sector counters across the trials. This isn't a guarantee
+  about BaseOS's own writes on boot.
+- The staged `trial/` corresponds to `.retroflux/baseos-trial/` on TF2.
+  Verify all copies before arming. The request is one newline-terminated
+  word in a fresh `/tmp/retroflux-trial/request`: `probe` (muted Pulse),
+  `library` (muted, interactive) or `speaker` (short attenuated Pulse).
+  Only after those checks, publish the intact staged `launch_frontend.sh`
+  by same-card rename to `System/launch_frontend.sh`. BaseOS retries it
+  without a reboot. Never overwrite another launcher.
+- The launcher moves itself to `used.sh` in the trial directory **before**
+  launching, consumes the request once and runs with a clean environment
+  and a private tmpfs over `/data`. This is isolation from accidental writes,
+  not a sandbox for untrusted code. HOME, temporary files, caches, test ROM,
+  preferences and saves are disposable RAM files. No readiness marker from
+  an automated probe counts as a library launch.
+- [The Rust supervisor](../session/src/main.rs) runs one fixed child. Probe
+  deadline: 30 s. Library deadline: 90 s. Timeout (124) and interruption
+  kill and reap the frontend; supervisor death also kills it. These are
+  failure paths, not save or shutdown protocols. Check `log`, `status` and,
+  for the interactive app, `ready` in `/tmp/retroflux-trial/`; early refusals
+  can instead appear in `/tmp/generic.log`. Verify no launcher or process
+  remains, PCM closed and mixer restored before clearing trial artifacts or
+  arming another request. Init returns to the missing-frontend splash.
+
+### What the hardware showed
+
+| Test | Observed |
+| --- | --- |
+| Live library handoff | About 0.29 s from the launcher's RAM `started` event to first `ready` creation over ADB, not power-on to visible library. Framebuffer capture showed Library, pulse and All Games. At that sample Handheld RSS was 41,744 KiB, supervisor 932 KiB. |
+| Input | SDL opened `ANBERNIC-keys` (17 buttons, four axes, one hat). No physical key mapping inferred. |
+| TF2 Pulse | SDL `mali`, 640×480, Mali-G31 GLES 3.2, shared GLES. Both muted and low speaker trials reported 180 presentations, 59.8 fps, zero stalls, pause, save preview, load and library restoration, exit 0. SDL logged missing `setterm` at window setup/teardown. |
+| Playback | 48 kHz stereo, S32_LE, 2,048-frame periods. Each TF2 probe reported 149,504 played, no drops, underruns, xruns or timeouts. With SPK on, lineout read 6/31 and the PCM hardware pointer advanced. Audibility and quality need ears. |
+| Failure | The library deadline returned 124. TERM sent to our supervisor during a separate muted Pulse run returned 143. The PCM closed, mixer snapshot matched its baseline and no child remained. |
+| Graphics comparison | Separate RAM probes with muted codec and framebuffer capture showed changing Pulse pixels on **both** paths. Shared GLES: 59.8 fps, zero stalls. Native Vulkan via PanVK `VK_KHR_display`: 50.8 fps, one stall, Mesa `drmPrimeHandleToFD` errors despite presentation. One audio underrun each during capture. Short samples only; keep GLES for this trial. |
+
+Opening the PCM isn't sufficient. With LINEOUT off, `hw_ptr` stuck at 32
+and Pulse reported zero frames played despite `RUNNING`. With LINEOUT on,
+the DAC mixers routed and lineout gain at mute, the hardware clock advanced.
+The firmware default PCM hooks also enable SPK and force digital gain to 63.
+Instead we use a private ALSA configuration, zero samples and gain by default,
+and reserve level 6 plus quarter-scale samples for the explicit speaker probe.
+ALSA restores controls on close; shell checks and repairs the known baseline
+on child failure. This isn't a hotplug handler or protection against the
+entire process tree being killed. Don't change routes during a trial.
+
+**Next attended checks:** confirm panel orientation and motion, quiet speaker
+output and physical controls, including Menu exit before timeout. Then test
+headphone policy, volume steps, independent emergency protection and graceful
+recovery before considering an unattended install. No suspend, reboot or
+poweroff tested here.
+
 ## Ownership to verify
 
 The OS column summarizes [upstream runtime behavior](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/docs/05-runtime-power-network.md).
@@ -90,9 +183,8 @@ The Retroflux column is proposed work, not a list of working controls.
 ## First acceptance checks
 
 1. **Package and simulate.** The [library manifest](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/build/manifest/harvest.list)
-   lists SDL2 for ARMHF, not AArch64. Plan to ship a compatible AArch64 SDL2
-   for Handheld and shui. Verify the actual loader, versioned ALSA imports,
-   graphics dependencies and Pulse core against the target runtime. Exercise
+   lists SDL2 for ARMHF, not AArch64. The trial covers Handheld and Pulse;
+   verify the same SDL2 with shui and review redistribution before packaging. Exercise
    wrong profiles, missing libraries, crash/re-entry, failed poweroff and
    rollback in the boot sandbox before hardware trials.
 2. **Prove launch and exit.** Use separately approved, attended tests on a

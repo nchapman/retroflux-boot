@@ -293,6 +293,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "retroflux-device-session"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "retroflux-ui"
 version = "0.1.0"
 dependencies = [
