@@ -73,7 +73,14 @@ case "$request" in
 esac
 grep -Fxq "                    { name \"SPK Switch\" preserve true lock true value $speaker }" "$ALSA_CONFIG_PATH"
 grep -Fxq "    ttable.0.0 $scale" "$ALSA_CONFIG_PATH"
-grep -Fxq "    ttable.1.1 $scale" "$ALSA_CONFIG_PATH"
+if [ "$request" = listen ]; then
+    # Pulse's right channel is the inverse of left; feed left to both outputs.
+    grep -Fxq "    ttable.0.1 $scale" "$ALSA_CONFIG_PATH"
+    if grep -Fq 'ttable.1.' "$ALSA_CONFIG_PATH"; then exit 1; fi
+else
+    grep -Fxq "    ttable.1.1 $scale" "$ALSA_CONFIG_PATH"
+fi
+[ "$(grep -c 'ttable\.' "$ALSA_CONFIG_PATH")" = 2 ]
 if [ "$1" = library ] || [ "$1" = listen ]; then
     [ "$1" = "$request" ]
     [ "$RETROFLUX_TRIAL_PANEL" = 1 ]

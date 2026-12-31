@@ -287,8 +287,8 @@ the client stream, not necessarily an in-flight ioctl. The launcher still
 
 ### Speaker volume trial
 
-`RETROFLUX_SESSION_SPEAKER_VOLUME=1` grants a separate level control in the
-library. The same bounds, private stream and read-before-write rules apply,
+`RETROFLUX_SESSION_SPEAKER_VOLUME=1` grants library-only control;
+`live` grants library and in-game control. The same bounds, private stream and read-before-write rules apply,
 but volume IDs start at 1 independently. The [volume transcript](../session/tests/fixtures/volume-v1.jsonl)
 shows reads, adjustments and unavailable replies. Every request names the
 output; any other or missing output is rejected before touching the mixer.
@@ -301,9 +301,11 @@ output; any other or missing output is rejected before touching the mixer.
 The launcher fixes playback policy for the entire trial. The [muted diagnostic](baseos.md#muted-speaker-volume)
 reports `muted:true` at every level. The [attended trial](baseos.md#attended-speaker-trial)
 reports `muted:false` with a maximum of 5. This means no independent mute,
-not that the amplifier is on or that level zero makes sound. Neither mode
-exposes route changes, headphones or writes during playback. A failed
-read or adjustment returns `volume:null`. The client checks the output,
+not that the amplifier is on or that level zero makes sound. Only `listen`
+can adjust an active stream. The supervisor checks the PCM owner against
+the launched child's threads and checks the speaker and DAC switches
+before and after each write. Neither mode exposes route changes or
+headphones. A failed read or adjustment returns `volume:null`. The client checks the output,
 request ID and confirmed level before displaying a reply.
 
 ## What changes in Retroflux

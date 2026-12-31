@@ -1,4 +1,4 @@
-//! Playback policy is fixed at launch. The frontend can only step idle gain.
+//! Playback policy is fixed at launch. Only listen can step the child's active route.
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 
@@ -40,8 +40,35 @@ impl Playback {
     }
 }
 
+#[cfg_attr(not(any(target_arch = "aarch64", test)), expect(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+    Idle,
+    Speaker(u32),
+    Xrun,
+}
+
+#[cfg(any(target_arch = "aarch64", test))]
+fn pcm_route(status: &str, owns: impl FnOnce(u32) -> bool) -> Option<Route> {
+    if status.trim() == "closed" {
+        return Some(Route::Idle);
+    }
+    let mut lines = status.lines();
+    let state = lines.next()?.strip_prefix("state:")?.trim();
+    let (key, value) = lines.next()?.split_once(':')?;
+    let tid = value.trim().parse::<u32>().ok()?;
+    if key.trim() != "owner_pid" || tid == 0 || !owns(tid) {
+        return None;
+    }
+    match state {
+        "RUNNING" | "PREPARED" | "PAUSED" => Some(Route::Speaker(tid)),
+        "XRUN" => Some(Route::Xrun),
+        _ => None,
+    }
+}
+
 trait Mixer {
-    fn muted_and_idle(&self) -> bool;
+    fn route(&self, player: Option<u32>) -> Option<Route>;
     fn read(&self) -> Option<u8>;
     fn write(&self, native: u8) -> bool;
 }
@@ -50,36 +77,47 @@ trait Mixer {
 // worker gets a controller, not exclusive ownership of the ALSA lock.
 pub struct Lease<F>(Arc<Mutex<F>>);
 
-impl<F: FnMut(Option<u8>) -> Option<Volume>> Lease<F> {
+impl<F: FnMut(Option<u32>, Option<u8>) -> Option<Volume>> Lease<F> {
     fn acquire(mut adjust: F) -> Option<Self> {
-        adjust(None)?;
+        adjust(None, None)?;
         Some(Self(Arc::new(Mutex::new(adjust))))
     }
 
-    pub fn controller(&self) -> impl FnMut(Option<u8>) -> Option<Volume> + use<F> {
+    pub fn controller(&self, player: u32) -> impl FnMut(Option<u8>) -> Option<Volume> + use<F> {
         let adjust = Arc::clone(&self.0);
-        move |target| adjust.lock().ok()?(target)
+        move |target| adjust.lock().ok()?(Some(player), target)
     }
 }
 
-pub fn baseos(
-    playback: Playback,
-) -> Option<Lease<impl FnMut(Option<u8>) -> Option<Volume> + Send>> {
+type Adjustment = Box<dyn FnMut(Option<u32>, Option<u8>) -> Option<Volume> + Send>;
+
+pub fn baseos(playback: Playback) -> Option<Lease<Adjustment>> {
     crate::verify_trial_device().ok()?;
-    Lease::acquire(provider(open(playback)?, playback))
+    Lease::acquire(Box::new(provider(open(playback)?, playback)))
 }
 
 fn provider(
     mixer: Box<impl Mixer + ?Sized>,
     playback: Playback,
-) -> impl FnMut(Option<u8>) -> Option<Volume> {
+) -> impl FnMut(Option<u32>, Option<u8>) -> Option<Volume> {
     let gains = playback.gains();
     // The shell establishes zero before launch. Never adopt an unexpected
     // value or trust a failed write, even if the UI asks for another read.
     let mut expected = Some(0);
-    move |target| {
+    move |player, target| {
         let current = expected.take()?;
-        if !mixer.muted_and_idle() || mixer.read()? != gains[current as usize] {
+        let owner = match playback {
+            Playback::Speaker => player,
+            Playback::Muted => None,
+        };
+        let route = mixer.route(owner)?;
+        if mixer.read()? != gains[current as usize] {
+            return None;
+        }
+        if route == Route::Xrun {
+            // No write attempted. Recheck ownership, switches and gain on
+            // the next request; never replay the interrupted step.
+            expected = Some(current);
             return None;
         }
         if let Some(next) = target {
@@ -87,7 +125,7 @@ fn provider(
             if next.abs_diff(current) != 1 || !mixer.write(native) {
                 return None;
             }
-            if mixer.read()? != native || !mixer.muted_and_idle() {
+            if mixer.read()? != native || mixer.route(owner)? != route {
                 return None;
             }
         }
@@ -107,7 +145,7 @@ use native::open;
 
 #[cfg(target_arch = "aarch64")]
 mod native {
-    use super::{MAX, Mixer, Playback};
+    use super::{MAX, Mixer, Playback, Route, pcm_route};
     use alsa::ctl::{Ctl, ElemId, ElemIface, ElemType, ElemValue};
     use alsa::poll::Descriptors;
     use std::{ffi::CStr, fs};
@@ -170,16 +208,37 @@ mod native {
     }
 
     impl Mixer for Codec {
-        fn muted_and_idle(&self) -> bool {
-            [
-                ("/sys/class/switch/extcon0/state", "HEADPHONE=0"),
-                ("/sys/class/switch/hdmi/state", "HDMI=0"),
-                ("/proc/asound/card0/pcm0p/sub0/status", "closed"),
-            ]
-            .iter()
-            .all(|(path, expected)| fs::read_to_string(path).is_ok_and(|s| s.trim() == *expected))
-                && self.switch_off(c"SPK Switch") == Some(true)
-                && self.switch_off(c"LINEOUT Switch") == Some(true)
+        fn route(&self, player: Option<u32>) -> Option<Route> {
+            if fs::read_to_string("/sys/class/switch/extcon0/state")
+                .ok()?
+                .trim()
+                != "HEADPHONE=0"
+                || fs::read_to_string("/sys/class/switch/hdmi/state")
+                    .ok()?
+                    .trim()
+                    != "HDMI=0"
+            {
+                return None;
+            }
+            // ALSA reports the opening thread, which need not be the main thread.
+            let status = fs::read_to_string("/proc/asound/card0/pcm0p/sub0/status").ok()?;
+            let route = pcm_route(&status, |tid| {
+                player.is_some_and(|pid| {
+                    std::path::Path::new(&format!("/proc/{pid}/task/{tid}")).is_dir()
+                })
+            })?;
+            let off = route == Route::Idle;
+            for name in [
+                c"SPK Switch",
+                c"LINEOUT Switch",
+                c"OutputL Mixer DACL Switch",
+                c"OutputR Mixer DACR Switch",
+            ] {
+                if self.switch_off(name)? != off {
+                    return None;
+                }
+            }
+            Some(route)
         }
 
         fn read(&self) -> Option<u8> {

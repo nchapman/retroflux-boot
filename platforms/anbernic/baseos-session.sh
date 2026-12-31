@@ -38,6 +38,10 @@ idle && baseline || exit 1
 level=0
 speaker=0
 scale=0.0
+right_source=1
+# The only trial content is Pulse. Its channels are exact opposites; a
+# mono sum cancels the test tone. Duplicate left without summing or boosting.
+if [ "$mode" = listen ]; then right_source=0; fi
 # Both speaker modes require an explicit request and use the same
 # quarter-scale ceiling. Only the short probe has a fixed starting gain.
 if [ "$mode" = speaker ] || [ "$mode" = listen ]; then
@@ -77,7 +81,7 @@ pcm.!default {
         format S32_LE
     }
     ttable.0.0 $scale
-    ttable.1.1 $scale
+    ttable.$right_source.1 $scale
 }
 EOF
 

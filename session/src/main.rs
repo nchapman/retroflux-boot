@@ -133,15 +133,16 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
             env::remove_var("RETROFLUX_SESSION_MODEL");
             env::remove_var("RETROFLUX_SESSION_FIRMWARE");
         }
-        for (enabled, capability) in [
-            (panel, "RETROFLUX_SESSION_BRIGHTNESS"),
-            (playback.is_some(), "RETROFLUX_SESSION_SPEAKER_VOLUME"),
-        ] {
-            if enabled {
-                env::set_var(capability, "1");
-            } else {
-                env::remove_var(capability);
-            }
+        if panel {
+            env::set_var("RETROFLUX_SESSION_BRIGHTNESS", "1");
+        } else {
+            env::remove_var("RETROFLUX_SESSION_BRIGHTNESS");
+        }
+        let volume = "RETROFLUX_SESSION_SPEAKER_VOLUME";
+        match playback {
+            Some(volume::Playback::Speaker) => env::set_var(volume, "live"),
+            Some(volume::Playback::Muted) => env::set_var(volume, "1"),
+            None => env::remove_var(volume),
         }
     }
     // The library's private PCM omits its gain hook. Never launch in that
@@ -163,7 +164,7 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     };
 
     drop(client);
-    let speaker = lease.as_ref().map(volume::Lease::controller);
+    let speaker = lease.as_ref().map(|lease| lease.controller(child.id()));
     // Spawn after fork with the supervision signals still blocked. This
     // optional worker never owns the child deadline. The launcher restores
     // the panel independently after the entire supervisor has exited.

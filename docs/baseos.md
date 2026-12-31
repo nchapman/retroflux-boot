@@ -232,21 +232,29 @@ unchanged. Audible response, physical keys and headphones remain untested.
 ### Attended speaker trial
 
 Choose `listen` only with someone present and headphones and HDMI unplugged
-throughout. Start at **0 / 5**. In the library, tap Volume + or use
-**Start → L → Device → Speaker volume**. The library makes no sound. Launch
-Pulse to listen, then return to the library to change the level. There is
-no in-game adjustment, hotplug protection or saved preference.
+throughout. Start at **0 / 5**. Launch Pulse and tap **Volume +** while
+playing. The same keys work in the library and pause menu. The library
+makes no sound. There is no hotplug protection or saved preference.
 
-The supervisor requires the same exclusive gain lock and idle checks as
-`library`, plus the observed codec dB table. ALSA marks native 0 and 1 as
+The supervisor requires the same exclusive gain lock and initial idle checks
+as `library`, plus the observed codec dB table. ALSA marks native 0 and 1 as
 mute, so logical 0–5 selects 0, 2, 3, 4, 5, 6. Positive levels span −42 to
 −36 dB. Only the game PCM switches SPK on, with quarter-scale samples.
 The separate `library` diagnostic keeps its original mute at every level.
 
-On the V a temporary build stepped 0 → 5 → 0 in this mode with confirmed
-mixer readback. The framebuffer showed **5 / 5**. It exited normally and
-restored the original mixer and LCD without changing TF1 write counters.
-This test didn't open the game PCM; audibility still needs an attended run.
+The first attended run was silent at 3 / 5 despite 485,376 frames played.
+[Pulse](https://github.com/nchapman/retroflux-sdk/blob/a7e2fc831ae4b403a60b07164bc4ec9a03ab8a55/cores/pulse/src/lib.rs#L191-L200)
+generates opposite channels. Only for this Pulse listening trial, send
+left to both outputs. A host ALSA file capture of 48,000 synthetic frames
+confirmed that the old channels sum to zero and the new channels match
+at quarter scale. This doesn't prove the V sums them or that the tone is
+audible. Don't apply this mapping to normal stereo games.
+
+On the V a scripted run with zero-scale samples verified the active speaker
+route and Vulkan overlays at 1 → 2 → 1, expiry and a step to 0 on pause.
+The instrumented segment recorded three underruns. Interrupting the session
+restored the mixer and LCD; TF1 write counters were unchanged. Confirm
+physical in-game keys and audibility with the clean build.
 
 ### Device information
 
