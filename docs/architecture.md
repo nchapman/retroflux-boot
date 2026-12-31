@@ -11,8 +11,9 @@ successful when the same Handheld build logic can offer the right controls,
 play a game and recover safely without knowing which vendor services exist.
 It needn't be the same executable, driver or set of features on every device.
 
-Start with [BaseOS on the RG40XX V](baseos.md). It gives us a supported
-frontend entry point and leaves normal device policy to us. Use the
+Start with [BaseOS on the RG40XX V](baseos.md#why-start-here) because it
+provides the least user-facing behavior out of the box. With no stock menu
+to fill gaps, we have to define the shared behavior ourselves. Use the
 [TrimUI Brick](brick.md) as the first portability test: keep the same
 interaction and client even when firmware already owns a control. Treat
 [stock Anbernic](rg40xxv.md) as a separate compatibility target, not the

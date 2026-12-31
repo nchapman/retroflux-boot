@@ -14,8 +14,10 @@ Handheld supplies the player experience and game lifecycle. The proposed
 session interface isn't part of today's packages.
 
 **Build the reference implementation on [BaseOS on the RG40XX V](docs/baseos.md).**
-Use the OS's generic frontend handoff, not a stock override or a fork. Test
-portability first on the [TrimUI Brick](docs/brick.md). Keep the same V on
+We want the least ready-made frontend behavior so we can see exactly what
+Retroflux must provide. Use the OS's generic handoff, not a stock override
+or a fork. Test portability first on the [TrimUI Brick](docs/brick.md).
+Keep the same V on
 [stock Anbernic](docs/rg40xxv.md) as an independent compatibility target.
 For stock ports, prove Apps behavior before replacing a menu.
 

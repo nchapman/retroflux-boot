@@ -2,7 +2,7 @@
 
 Retroflux Boot (`retroflux-boot`) is the device integration project for **Retroflux Handheld**. Today it provides stock Linux launchers, payload updates, recovery and one-shot boot screens (**shui**). The frontend lives in the [Retroflux workspace](https://github.com/nchapman/retroflux).
 
-**Next target: [BaseOS on the Anbernic RG40XX V](docs/baseos.md).** BaseOS handles the hardware and starts a frontend. Our [proposed device runtime](docs/architecture.md) will supervise Handheld and provide consistent controls, power management and connectivity. The TrimUI Brick will be the first portability test. Neither the runtime nor a BaseOS package ships yet.
+**Next target: [BaseOS on the Anbernic RG40XX V](docs/baseos.md).** We chose BaseOS because it provides the **least user-facing behavior out of the box**. It handles the hardware but ships no menu. That makes us build controls, power management and connectivity into our [proposed device runtime](docs/architecture.md) without relying on a stock frontend. The TrimUI Brick will be the first portability test. Neither the runtime nor a BaseOS package ships yet.
 
 **Development only.** The TrimUI Brick (`tg5040`) and Anbernic RG35XX Plus (`rg35xxplus`) boot packages have been tested on simulated cards, not installed on hardware. The Brick launcher needs a sibling `retroflux-handheld` build with `--device` support. The Plus still needs a frontend port. Do not install these development packages on a device yet.
 

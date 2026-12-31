@@ -7,7 +7,16 @@ The [RG40XX V Apps trials](rg40xxv.md) used a different OS.
 
 ## Why start here?
 
-On the same V, the stock menu handled a short Power press but Apps didn't,
+**We chose BaseOS because it provides the least out-of-the-box frontend
+behavior of our initial targets.** It handles hardware initialization,
+drivers and storage, but ships no menu to decide how the handheld behaves.
+
+Starting on stock firmware could hide gaps in our runtime. If a volume
+button works only because a vendor helper handles it, we haven't built a
+portable volume control. Starting on BaseOS makes us define that behavior
+first. On the Brick we can then decide which parts to delegate.
+
+On the RG40XX V, the stock menu handled a short Power press but Apps didn't,
 even though the kernel could suspend. The stock helpers also have potential
 hold and low-battery duties. Replacing the menu would make us resolve those
 interactions before we could even test our own sleep behavior.
