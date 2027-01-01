@@ -96,7 +96,9 @@ Roms/  Bios/  Saves/               outside the payload swap
 [prepared Pulse library](#keep-pulse-progress-on-tf2).** Use matching
 Handheld and supervisor builds with standalone support. Keep the V
 attended and charged. Leave headphones and HDMI disconnected; there is
-no hotplug protection or validated low-battery shutdown policy.
+no hotplug protection or verified emergency cutoff. Use a matching
+Handheld build for [battery warnings](#standalone-battery-warnings).
+**Shut down for storage or unattended use.**
 
 - Hold **Menu** and tap **Volume −/+** to adjust brightness in the
   library, during play or on Pause. Wait for the readback before stepping
@@ -403,7 +405,9 @@ backed-up Pulse saves.
   lost; let entry finish before waking with a **short** Power press.
 - Verify [the sleep criteria](../PLAN.md#11-verification-criteria), including
   kernel logs. On a denied or unconfirmed request expect Pause, not
-  automatic play. On unsafe audio readback the session exits. Stop on
+  automatic play. A confirmed wake also leaves gameplay paused if the
+  battery reading is missing or below 25%. On unsafe audio readback the
+  session exits. Stop on
   failed wake or unexpected shutdown. This is not an emergency shutdown
   policy or approval for unattended use.
 
@@ -456,6 +460,33 @@ charging, passed pause, preview and load, restored the library and exited 0.
 The probe doesn't verify pause header pixels. The separate
 [unplugged suspend test](#attended-suspend-to-ram-rg40xx-v-only) used the
 RAM log because disconnecting USB also disconnects ADB.
+
+### Standalone battery warnings
+
+On the dedicated V card, a non-charging low battery triggers a short
+warning in the library, in a game or on Pause. Plug in when it appears.
+The first warning is below **25%**, the existing minimum for sleep.
+Warnings escalate at **15%**, **10%** and **5%**. These are software
+thresholds, not estimates of remaining minutes or changes to the PMIC.
+
+At **5% or less**, if the battery reports **Discharging** and USB power
+is confirmed offline, the supervisor warns twice, checking again five
+seconds after each acknowledgment. If the third sample still qualifies,
+it requests the same save and orderly shutdown as a Power hold. A normal
+game shutdown should restore to Pause next boot. A charger detected
+before the last check, a recovery or a missing sample cancels the count.
+The check does not depend on a library refresh. A failed save, a hung
+process or a hardware cutoff can still prevent a clean shutdown.
+
+**During kernel sleep no Retroflux battery checks run.** There is no
+periodic alarm or proven long-duration standby budget. Sleep checkpoints
+protect battery-backed saves, not a new automatic state. For long breaks,
+hold Power while awake instead. Leave the firmware safety mechanisms alone.
+
+The warning and shutdown sequence is covered with simulated readings and
+private socket tests, not a real discharge. Don't drain the device to
+test it. See [the Power protocol](architecture.md#power-is-a-negotiated-transition)
+for timing and cancellation.
 
 ### Session brightness
 

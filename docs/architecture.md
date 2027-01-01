@@ -489,6 +489,24 @@ at or after the threshold also counts if it races the timer. Neither
 release nor auto-repeat is required. Tap for sleep or wake as before.
 Don't keep holding for hardware cutoff.
 
+Standalone supervision also [checks the battery](baseos.md#standalone-battery-warnings)
+on arming, after rearm and at awake heartbeat intervals. On a low reading
+the supervisor can send an immediate heartbeat with additive fields:
+
+```json
+{"v":1,"op":"heartbeat","id":1,"low_battery":5,"shutdown_pending":true}
+```
+
+`low_battery` is an integer from 0 to 24. Remind after two minutes or
+upon escalation. Only a critical discharging reading with USB offline sets
+`shutdown_pending` to true. Use the usual same-ticket SDL acknowledgment;
+it confirms responsiveness, not that the user saw the warning. After each
+of two critical warnings, shorten the next sampling interval to five
+seconds. A third qualifying reading sends `close` instead of a heartbeat.
+Never count a missing or ambiguous reading as critical. Start over on
+recovery, a tap or a new ticket. The supervisor does not sample during
+kernel sleep. A low or unavailable wake sample cancels automatic play.
+
 Normal shutdown asks the host to close via the existing game teardown
 path, report failures and return through the launcher. The supervisor
 requires live Power readiness before accepting a successful standalone

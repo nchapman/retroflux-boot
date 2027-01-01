@@ -163,7 +163,7 @@ fn live_standby_waits_for_input_then_rearms_for_another_cycle() {
         })?;
         watch.heartbeat = Some(SHORT);
         for grace in [Duration::ZERO, WAIT] {
-            assert!(!watch.wait_awake(false)?);
+            assert!(!watch.wait_awake(None)?);
             watch.cycle(
                 Instant::now(),
                 grace,
@@ -282,16 +282,16 @@ fn standalone_hold_closes_only_while_awake_on_the_current_ticket() {
     watch.heartbeat = Some(WAIT);
     // Attended mode ignores a hold. A standalone tap still starts a doze.
     key.write_all(&[2, 1, 1]).unwrap();
-    assert!(!watch.wait_awake(false).unwrap());
-    assert!(!watch.wait_awake(true).unwrap());
+    assert!(!watch.wait_awake(None).unwrap());
+    assert!(!watch.wait_awake(Some(&mut || None)).unwrap());
     // A hold while prepared cannot close or wake. Only the tap wakes.
     key.write_all(&[2, 1]).unwrap();
-    assert_eq!(watch.wait_press(false, || Ok(())).unwrap(), Press::Tap);
+    watch.wait_wake(|| Ok(())).unwrap();
     peer.write_all(b"{\"v\":1,\"op\":\"listening\",\"id\":2}\n")
         .unwrap();
     watch.rearm().unwrap();
     key.write_all(&[2]).unwrap();
-    assert!(watch.wait_awake(true).unwrap());
+    assert!(watch.wait_awake(Some(&mut || None)).unwrap());
     drop(stream);
     let mut sent = String::new();
     peer.read_to_string(&mut sent).unwrap();
@@ -313,7 +313,7 @@ fn silent_key_wakes_the_poll_loop_to_close_without_release() {
     watch.hold_timer = Some(&button);
     watch.heartbeat = Some(WAIT);
     peer.set_read_timeout(Some(WAIT)).unwrap();
-    assert!(watch.wait_awake(true).unwrap());
+    assert!(watch.wait_awake(Some(&mut || None)).unwrap());
     let mut sent = String::new();
     BufReader::new(&mut peer).read_line(&mut sent).unwrap();
     assert_eq!(sent, "{\"v\":1,\"op\":\"close\",\"id\":1}\n");
@@ -333,7 +333,7 @@ fn hold_during_heartbeat_waits_for_matching_listening() {
                 Ok(Some(Press::Hold))
             })?;
             watch.heartbeat = Some(SHORT);
-            watch.wait_awake(true)
+            watch.wait_awake(Some(&mut || None))
         });
         let mut line = String::new();
         BufReader::new(&peer).read_line(&mut line).unwrap();
@@ -354,13 +354,93 @@ fn hold_during_heartbeat_waits_for_matching_listening() {
 }
 
 #[test]
+fn confirmed_critical_battery_closes_only_after_two_acknowledged_warnings() {
+    let (mut stream, peer) = UnixStream::pair().unwrap();
+    let (input, _key) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(WAIT)).unwrap();
+    let task = thread::spawn(move || {
+        let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || Ok(None))?;
+        watch.heartbeat = Some(SHORT);
+        watch.id = 3;
+        let mut samples = [Some(5), None, Some(5), Some(4), Some(4)].into_iter();
+        watch.wait_awake(Some(&mut || {
+            samples.next().unwrap().map(|percent| Low {
+                percent,
+                shutdown_pending: true,
+            })
+        }))
+    });
+    let mut reader = BufReader::new(peer);
+    for percent in [Some(5), None, Some(5), Some(4)] {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut expected = serde_json::json!({"v":1,"op":"heartbeat","id":3});
+        if let Some(percent) = percent {
+            expected["low_battery"] = percent.into();
+            expected["shutdown_pending"] = true.into();
+        }
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&line).unwrap(),
+            expected
+        );
+        reader
+            .get_mut()
+            .write_all(b"{\"v\":1,\"op\":\"listening\",\"id\":3}\n")
+            .unwrap();
+    }
+    let mut end = String::new();
+    reader.read_to_string(&mut end).unwrap();
+    assert_eq!(end, "{\"v\":1,\"op\":\"close\",\"id\":3}\n");
+    assert!(task.join().unwrap().unwrap());
+}
+
+#[test]
+fn stale_warning_acknowledgement_aborts_instead_of_closing() {
+    let (mut stream, mut peer) = UnixStream::pair().unwrap();
+    let (input, _key) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(WAIT)).unwrap();
+    let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || Ok(None)).unwrap();
+    watch.heartbeat = Some(SHORT);
+    let mut samples = [15, 5].into_iter();
+    let mut read = || {
+        let percent = samples.next().unwrap();
+        Some(Low {
+            percent,
+            shutdown_pending: percent <= 5,
+        })
+    };
+    let task = thread::spawn(move || {
+        let mut reader = BufReader::new(&peer);
+        for (percent, id) in [(15, 1), (5, 2)] {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(message["op"], "heartbeat");
+            assert_eq!(message["low_battery"], percent);
+            assert_eq!(message.get("shutdown_pending").is_some(), percent == 5);
+            writeln!(&peer, "{{\"v\":1,\"op\":\"listening\",\"id\":{id}}}").unwrap();
+        }
+        let mut tail = String::new();
+        peer.read_to_string(&mut tail).unwrap();
+        assert!(tail.is_empty());
+    });
+    let result = watch.wait_awake(Some(&mut read));
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::InvalidData);
+    drop(stream);
+    task.join().unwrap();
+}
+
+#[test]
 fn lost_power_device_is_not_a_normal_ui_disconnect() {
     let (mut stream, _peer) = UnixStream::pair().unwrap();
     let (input, key) = UnixStream::pair().unwrap();
     let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || Ok(None)).unwrap();
     watch.heartbeat = Some(WAIT);
     drop(key);
-    assert_eq!(watch.wait_awake(true).unwrap_err().kind(), ErrorKind::Other);
+    assert_eq!(
+        watch.wait_awake(Some(&mut || None)).unwrap_err().kind(),
+        ErrorKind::Other
+    );
 }
 
 #[test]

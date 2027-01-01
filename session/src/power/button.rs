@@ -2,7 +2,10 @@
 //! A single poll owner can relight the panel even while the core is saving.
 use super::key::Press;
 use super::{Message, key, parse, receive, suspend};
-use crate::panel;
+use crate::{
+    battery::{self, Decision, Low, Monitor},
+    panel,
+};
 use std::{
     io::{self, ErrorKind, Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
@@ -32,6 +35,7 @@ fn handshake(stream: &mut UnixStream, live: bool) -> io::Result<()> {
     Ok(())
 }
 
+type Gauge<'a> = &'a mut dyn FnMut() -> Option<Low>;
 type Sleep<'a> = &'a mut dyn FnMut(Instant) -> io::Result<bool>;
 
 pub(super) fn serve(
@@ -59,8 +63,10 @@ pub(super) fn serve(
             eprintln!("session: live Power ready");
         }
         watch.heartbeat = Some(Duration::from_secs(25));
+        let mut read_battery = battery::warning;
         loop {
-            if watch.wait_awake(standalone.is_some())? {
+            let gauge = standalone.map(|_| &mut read_battery as Gauge<'_>);
+            if watch.wait_awake(gauge)? {
                 return Ok(());
             }
             let start = Instant::now();
@@ -158,50 +164,92 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
         self.listening(Duration::from_secs(35), false, |_| Ok(()))
     }
 
-    // Only this awake wait may turn a hold into an orderly close. Never
-    // blank the panel, request a checkpoint or enter suspend on this path.
-    fn wait_awake(&mut self, standalone: bool) -> io::Result<bool> {
-        match self.wait_press(standalone, || Ok(()))? {
-            Press::Tap => Ok(false),
-            Press::Hold if self.used != 0 => Err(ErrorKind::InvalidData.into()),
-            Press::Hold => {
-                self.send("close")?;
-                eprintln!("session: Power hold close requested (id={})", self.id);
-                Ok(true)
+    // Only the awake standalone loop can close. Do not carry discharge
+    // confirmations across a tap, suspend, or cancelled checkpoint.
+    fn wait_awake(&mut self, mut gauge: Option<Gauge<'_>>) -> io::Result<bool> {
+        let interval = self.heartbeat.ok_or(ErrorKind::InvalidInput)?;
+        let standalone = gauge.is_some();
+        let mut monitor = Monitor::default();
+        let mut first = standalone;
+        let mut delay = interval;
+        let reason = loop {
+            if !first {
+                match self.next(Instant::now() + delay, standalone)? {
+                    Event::Press(Press::Tap) => return Ok(false),
+                    Event::Press(Press::Hold) if self.used == 0 => break "Power hold",
+                    Event::Timer if self.used == 0 => (),
+                    _ => return Err(ErrorKind::InvalidData.into()),
+                }
             }
-        }
+            let sample = gauge.as_mut().and_then(|read| read());
+            let decision = monitor.observe(sample, Instant::now());
+            if std::mem::take(&mut first) && decision == Decision::Quiet {
+                continue;
+            }
+            let warning = match decision {
+                Decision::Quiet => None,
+                Decision::Warn(low) => Some(low),
+                Decision::Close => break "critical battery",
+            };
+            delay = if warning.is_some_and(|low| low.shutdown_pending) {
+                interval.min(Duration::from_secs(5))
+            } else {
+                interval
+            };
+            match self.ping(standalone, warning, || Ok(()))? {
+                Some(Press::Tap) => return Ok(false),
+                Some(Press::Hold) => break "Power hold",
+                None => (),
+            }
+        };
+        self.send("close")?;
+        eprintln!("session: {reason} close requested (id={})", self.id);
+        Ok(true)
     }
 
-    fn wait_press(
+    fn ping(
         &mut self,
         holds: bool,
+        warning: Option<Low>,
         mut on_tap: impl FnMut() -> io::Result<()>,
-    ) -> io::Result<Press> {
+    ) -> io::Result<Option<Press>> {
+        if let Some(low) = warning {
+            let mut message = serde_json::json!({
+                "v": 1, "op": "heartbeat", "id": self.id, "low_battery": low.percent
+            });
+            if low.shutdown_pending {
+                message["shutdown_pending"] = true.into();
+            }
+            self.peer.write_all(format!("{message}\n").as_bytes())?;
+            eprintln!(
+                "session: low battery {}% pending={}",
+                low.percent, low.shutdown_pending
+            );
+        } else {
+            self.send("heartbeat")?;
+        }
+        // Freshness belongs to the evdev read, not the later UI reply.
+        let mut pending = None;
+        self.listening(Duration::from_secs(7), holds, |press| {
+            if pending.is_none() {
+                if press == Press::Tap {
+                    on_tap()?;
+                }
+                pending = Some(press);
+            }
+            Ok(())
+        })?;
+        Ok(pending)
+    }
+
+    fn wait_wake(&mut self, mut restore: impl FnMut() -> io::Result<()>) -> io::Result<()> {
         let interval = self.heartbeat.ok_or(ErrorKind::InvalidInput)?;
         loop {
-            match self.next(Instant::now() + interval, holds)? {
-                Event::Press(press) => {
-                    if press == Press::Tap {
-                        on_tap()?;
-                    }
-                    return Ok(press);
-                }
+            match self.next(Instant::now() + interval, false)? {
+                Event::Press(Press::Tap) => return restore(),
                 Event::Timer if self.used == 0 => {
-                    self.send("heartbeat")?;
-                    let mut pending = None;
-                    self.listening(Duration::from_secs(7), holds, |press| {
-                        if pending.is_none() {
-                            if press == Press::Tap {
-                                on_tap()?;
-                            }
-                            pending = Some(press);
-                        }
-                        Ok(())
-                    })?;
-                    // Freshness belongs to the evdev read, not the later UI
-                    // reply. A slow but valid heartbeat must not eat the hold.
-                    if let Some(press) = pending {
-                        return Ok(press);
+                    if self.ping(false, None, &mut restore)?.is_some() {
+                        return Ok(());
                     }
                 }
                 _ => return Err(ErrorKind::InvalidData.into()),
@@ -269,7 +317,7 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
                         _ => break "cancel",
                     }
                 }
-                self.wait_press(false, &mut restore)?;
+                self.wait_wake(&mut restore)?;
                 wake = true;
             }
             if wake && matches!(phase, Phase::Quiet | Phase::Prepared) {

@@ -1,5 +1,6 @@
 //! Attended RG40XX V BaseOS trial only. No wake-source or power-policy changes.
 use super::key;
+use crate::battery;
 use std::{
     fs::{File, read_to_string as read},
     io::{self, Write},
@@ -35,6 +36,10 @@ fn idle(audio_ready: &mut impl FnMut() -> bool) -> io::Result<()> {
     Ok(())
 }
 
+fn enough_reserve(sample: Option<battery::Battery>) -> bool {
+    sample.is_some_and(|b| b.percent >= battery::SLEEP_RESERVE)
+}
+
 fn available() -> io::Result<()> {
     crate::verify_trial_device()?;
     if Path::new("/run/baseos-shutting-down").try_exists()?
@@ -43,7 +48,7 @@ fn available() -> io::Result<()> {
         || !read("/sys/power/pm_test")?.starts_with("[none] ")
         || read("/sys/bus/i2c/devices/5-0034/power/wakeup")?.trim() != "enabled"
         || !read("/sys/class/disp/disp/attr/sys")?.contains("backlight(  0)")
-        || crate::battery::baseos().is_none_or(|b| b.percent < 25)
+        || !enough_reserve(battery::baseos())
         || !matches!(
             read("/sys/class/thermal/thermal_zone0/temp")?
                 .trim()
@@ -73,16 +78,18 @@ fn quiet(input: RawFd, peer: RawFd) -> io::Result<bool> {
 
 // ADB disappears in standby. Keep both gauge samples in the RAM log;
 // /proc/uptime includes sleep, unlike the protocol's monotonic deadlines.
-fn sample(phase: &str) {
+fn sample(phase: &str) -> Option<battery::Battery> {
     let value = |path| read(path).ok().and_then(|s| s.trim().parse::<u64>().ok());
     let uptime = read("/proc/uptime").unwrap_or_default();
     let seconds = uptime.split_whitespace().next().unwrap_or("?");
     let usb = value("/sys/class/power_supply/axp2202-usb/online");
     let charge = value("/sys/class/power_supply/axp2202-battery/charge_counter");
-    let percent = crate::battery::baseos().map(|battery| battery.percent);
+    let reading = battery::baseos();
+    let percent = reading.as_ref().map(|battery| battery.percent);
     eprintln!(
         "session: {phase} uptime={seconds} usb={usb:?} percent={percent:?} charge={charge:?}"
     );
+    reading
 }
 
 fn request(input: RawFd, peer: RawFd, deadline: Instant) -> io::Result<()> {
@@ -114,12 +121,18 @@ pub(super) fn enter(
     idle(audio_ready)?;
     sample("before mem");
     let result = request(input, peer, deadline);
-    sample("after mem");
+    let after = sample("after mem");
     // Even a failed write may have cycled drivers. A lost gain lease must
     // close the session, not make a manual resume at unknown gain possible.
     idle(audio_ready)?;
     if let Err(error) = result {
         eprintln!("session: suspend cancelled: {error}");
+        return Ok(false);
+    }
+    // Userspace cannot supervise the battery during mem. Relight on a
+    // low or missing reading but don't automatically restart gameplay.
+    if !enough_reserve(after) {
+        eprintln!("session: wake to Pause: battery reserve low or unavailable");
         return Ok(false);
     }
     Ok(true)
@@ -129,6 +142,19 @@ pub(super) fn enter(
 mod tests {
     use super::*;
     use std::os::{fd::AsRawFd, unix::net::UnixStream};
+
+    #[test]
+    fn low_or_unknown_reserve_blocks_sleep_and_automatic_play_after_wake() {
+        assert!(!enough_reserve(None));
+        for (percent, allowed) in [(0, false), (5, false), (24, false), (25, true), (100, true)] {
+            for charging in [true, false] {
+                assert_eq!(
+                    enough_reserve(Some(battery::Battery { percent, charging })),
+                    allowed
+                );
+            }
+        }
+    }
 
     #[test]
     fn missing_or_failed_kernel_counters_cannot_authorize_sleep() {
