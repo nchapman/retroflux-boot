@@ -105,6 +105,8 @@ Handheld build for [battery warnings](#standalone-battery-warnings).
   again. Sleep keeps that setting; shutdown returns it to the firmware
   level. Volume alone adjusts the speaker.
 - Tap Power to [sleep or wake](#attended-suspend-to-ram-rg40xx-v-only).
+  Waking a game returns to **Pause**, even after a quick second tap.
+  Choose **Resume** to continue. The library wakes to the library.
   To **shut down**, hold Power while awake. Shutdown starts at 1.2 seconds
   without waiting for release. Let go once shutdown starts; don't keep
   holding for a forced cutoff. Let shutdown finish before removing TF2.
@@ -397,7 +399,9 @@ Keep the speaker and display connections unchanged. Use disposable or
 backed-up Pulse saves.
 
 - Tap and release normally. A second tap during the five-second grace period
-  still cancels sleep and returns to the previous play/pause state.
+  cancels sleep. The attended trial restores the previous play/pause
+  state. The standalone card keeps the game on Pause on both quick and
+  deep wake.
 - After both checkpoints and audio release, the supervisor checks the
   idle route and gain, panel, wake capability, system state, battery (at
   least 25%) and temperature (below 65 °C). The kernel request is `mem`.

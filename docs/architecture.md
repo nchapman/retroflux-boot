@@ -487,6 +487,9 @@ Only while awake and listening, holding Power for 1.2 seconds sends
 before checking that Power is still down at expiry. A fresh release
 at or after the threshold also counts if it races the timer. Neither
 release nor auto-repeat is required. Tap for sleep or wake as before.
+On this card, Handheld treats `wake` as permission to restore the screen
+and controls, not to dismiss Pause. The same rule applies before and after
+audio release. The user resumes play explicitly.
 Don't keep holding for hardware cutoff.
 
 Standalone supervision also [checks the battery](baseos.md#standalone-battery-warnings)
