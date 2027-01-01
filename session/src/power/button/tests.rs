@@ -48,6 +48,7 @@ impl Trial {
                     Ok(())
                 },
                 sleep.as_mut().map(|run| run as Sleep<'_>),
+                None,
             )
         });
         let mut trial = Self {
@@ -80,6 +81,91 @@ impl Trial {
         self.lit.recv_timeout(WAIT).unwrap();
         self.task.join().unwrap().unwrap();
     }
+}
+
+#[test]
+fn standalone_sleep_arms_the_boot_hint_only_until_wake_or_cancel() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("sleep-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let marker = dir.join("rg40xxv-resume-v1");
+    let hint = format!("pause-v1:{}", "a".repeat(64));
+    for (receipt, expected, result, fail_cleanup) in [
+        (Some(hint.as_str()), "wake", true, false),
+        (Some(hint.as_str()), "cancel", false, false),
+        (Some(hint.as_str()), "cancel", true, true),
+        (Some("library"), "wake", true, false),
+        (None, "cancel", false, false),
+        (Some("../bad"), "cancel", false, false),
+    ] {
+        if receipt == Some("library") {
+            fs::write(&marker, format!("{hint}\n")).unwrap();
+        }
+        let (mut stream, peer) = UnixStream::pair().unwrap();
+        let (input, _key) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(WAIT)).unwrap();
+        let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || Ok(None)).unwrap();
+        watch.heartbeat = Some(WAIT);
+        let valid = receipt == Some(&hint) || receipt == Some("library");
+        let quiet = serde_json::json!({"v":1,"op":"quiet","id":1,"sleep_resume":receipt});
+        let frontend = thread::spawn(move || {
+            let mut peer = &peer;
+            let mut reader = BufReader::new(peer);
+            let mut op = || {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                serde_json::from_str::<serde_json::Value>(&line).unwrap()
+            };
+            assert_eq!(
+                op(),
+                serde_json::json!({"v":1,"op":"doze","id":1,"disk":true})
+            );
+            writeln!(peer, "{quiet}").unwrap();
+            if valid {
+                assert_eq!(op()["op"], "prepare");
+                writeln!(peer, "{{\"v\":1,\"op\":\"prepared\",\"id\":1}}").unwrap();
+            }
+            assert_eq!(op()["op"], expected);
+        });
+        let mut called = false;
+        let mut suspend = |_| {
+            called = true;
+            if receipt == Some("library") {
+                assert!(!marker.exists());
+            } else {
+                assert_eq!(fs::read_to_string(&marker).unwrap(), format!("{hint}\n"));
+            }
+            if fail_cleanup {
+                fs::write(dir.join("fail-sync"), "").unwrap();
+            }
+            Ok(result)
+        };
+        let mut lit = false;
+        watch
+            .cycle(
+                Instant::now(),
+                Duration::ZERO,
+                WAIT,
+                || {
+                    lit = true;
+                    Ok(())
+                },
+                Some(&mut suspend),
+                Some(SleepMarker::new(&dir, |dir| {
+                    if dir.join("fail-sync").exists() {
+                        fs::remove_file(dir.join("fail-sync"))?;
+                        return Err(io::Error::other("sync failed"));
+                    }
+                    Ok(())
+                })),
+            )
+            .unwrap();
+        frontend.join().unwrap();
+        assert!(lit);
+        assert_eq!(called, valid);
+        assert!(!marker.exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -172,6 +258,7 @@ fn live_standby_waits_for_input_then_rearms_for_another_cycle() {
                     light.send(()).unwrap();
                     Ok(())
                 },
+                None,
                 None,
             )?;
             watch.rearm()?;

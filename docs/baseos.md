@@ -107,6 +107,9 @@ Handheld build for [battery warnings](#standalone-battery-warnings).
 - Tap Power to [sleep or wake](#attended-suspend-to-ram-rg40xx-v-only).
   Waking a game returns to **Pause**, even after a quick second tap.
   Choose **Resume** to continue. The library wakes to the library.
+  Before sleep, Retroflux writes the automatic state and a one-use boot
+  hint to TF2. If power is lost while asleep, the next boot can reopen
+  Pause. Normal wake or cancellation removes the hint, not the save.
   To **shut down**, hold Power while awake. Shutdown starts at 1.2 seconds
   without waiting for release. Let go once shutdown starts; don't keep
   holding for a forced cutoff. Let shutdown finish before removing TF2.
@@ -277,8 +280,8 @@ namespace. There's no copy-back or restore from a snapshot on launch:
   steps including mute, cap higher saved settings at 6/30 and start muted
   on invalid records. Volume buttons still cover the full range.
 
-Exit a game normally to publish its auto state. A sleep checkpoint flushes
-battery saves, **not** a new auto state. The launcher requests a TF2-only
+Exit a game normally to publish its auto state. Unlike standalone, this
+attended trial checkpoints only battery saves on sleep. The launcher requests a TF2-only
 filesystem sync after the child stops, even on failure. That can't recover
 unwritten changes from a crash, card removal or sudden loss of power.
 Don't remove or export the card while running.
@@ -483,8 +486,8 @@ The check does not depend on a library refresh. A failed save, a hung
 process or a hardware cutoff can still prevent a clean shutdown.
 
 **During kernel sleep no Retroflux battery checks run.** There is no
-periodic alarm or proven long-duration standby budget. Sleep checkpoints
-protect battery-backed saves, not a new automatic state. For long breaks,
+periodic alarm or proven long-duration standby budget. A standalone
+checkpoint protects progress, not the battery. For long breaks,
 hold Power while awake instead. Leave the firmware safety mechanisms alone.
 
 The warning and shutdown sequence is covered with simulated readings and

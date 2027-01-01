@@ -1,7 +1,7 @@
 //! Physical Power trials share one save and input protocol.
 //! A single poll owner can relight the panel even while the core is saving.
-use super::key::Press;
 use super::{Message, key, parse, receive, suspend};
+use super::{key::Press, marker::SleepMarker};
 use crate::{
     battery::{self, Decision, Low, Monitor},
     panel,
@@ -77,6 +77,7 @@ pub(super) fn serve(
                 RECOVERY,
                 || panel.restore(),
                 sleep.as_mut().map(|run| run as Sleep<'_>),
+                standalone.map(|_| SleepMarker::tf2()),
             )?;
             watch.rearm()?;
             if sleep.is_some() {
@@ -92,7 +93,7 @@ pub(super) fn serve(
     }
     let start = Instant::now();
     let mut panel = panel::blank()?;
-    watch.cycle(start, GRACE, RECOVERY, || panel.restore(), None)
+    watch.cycle(start, GRACE, RECOVERY, || panel.restore(), None, None)
 }
 
 enum Event {
@@ -264,12 +265,18 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
         recovery: Duration,
         mut restore: impl FnMut() -> io::Result<()>,
         sleep: Option<Sleep<'_>>,
+        mut marker: Option<SleepMarker<'_>>,
     ) -> io::Result<()> {
         let end = start + recovery;
         let mut wake = false;
-        self.send("doze")?;
+        if marker.is_some() {
+            let doze = serde_json::json!({"v":1,"op":"doze","id":self.id,"disk":true});
+            self.peer.write_all(format!("{doze}\n").as_bytes())?;
+        } else {
+            self.send("doze")?;
+        }
         let mut phase = Phase::Saving;
-        let result = loop {
+        let mut result = loop {
             let deadline = if phase == Phase::Quiet {
                 start + grace
             } else {
@@ -297,7 +304,15 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
                         break "cancel";
                     }
                     phase = match (phase, message.op.as_str()) {
-                        (Phase::Saving, "quiet") => Phase::Quiet,
+                        (Phase::Saving, "quiet") => {
+                            if let Some(marker) = &mut marker
+                                && let Err(error) = marker.arm(message.sleep_resume.as_deref())
+                            {
+                                eprintln!("session: sleep checkpoint unavailable: {error}");
+                                break "cancel";
+                            }
+                            Phase::Quiet
+                        }
                         (Phase::Closing, "prepared") => Phase::Prepared,
                         (Phase::Saving | Phase::Closing, "busy" | "failed") => break "cancel",
                         _ => return Err(ErrorKind::InvalidData.into()),
@@ -324,6 +339,13 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
                 break "wake";
             }
         };
+        if let Some(marker) = &mut marker
+            && let Err(error) = marker.retire()
+        {
+            // A card fault must not strand the user behind a blank panel.
+            eprintln!("session: sleep marker cleanup failed: {error}");
+            result = "cancel";
+        }
         if !wake {
             restore()?;
         }

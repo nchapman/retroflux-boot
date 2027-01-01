@@ -492,6 +492,16 @@ and controls, not to dismiss Pause. The same rule applies before and after
 audio release. The user resumes play explicitly.
 Don't keep holding for hardware cutoff.
 
+Only standalone adds `"disk":true` to `doze`. After saving battery data
+and the automatic state, Handheld includes `sleep_resume` in `quiet`:
+`pause-v1:` plus the 64 lowercase hex selection ID, or `library` for
+no game. The supervisor flushes TF2 and, for a game, publishes the same
+newline-terminated hint used at shutdown. It syncs before proceeding.
+Missing or invalid receipts and write failures cancel sleep. The deep
+barrier checks audio release without replacing the paused snapshot.
+Before sending `wake` or `cancel`, remove and sync the sleep hint, not
+the state. A cold boot consumes the hint instead if power was lost.
+
 Standalone supervision also [checks the battery](baseos.md#standalone-battery-warnings)
 on arming, after rearm and at awake heartbeat intervals. On a low reading
 the supervisor can send an immediate heartbeat with additive fields:

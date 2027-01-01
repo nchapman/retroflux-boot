@@ -1,6 +1,7 @@
 //! Supervised lifecycle trials. Only explicit "suspend" can request kernel sleep.
 mod button;
 mod key;
+mod marker;
 mod suspend;
 use serde::Deserialize;
 use serde_json::json;
@@ -22,6 +23,7 @@ struct Message {
     v: u8,
     op: String,
     id: Option<u64>,
+    sleep_resume: Option<String>,
 }
 
 impl Trial {
