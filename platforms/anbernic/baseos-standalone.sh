@@ -70,10 +70,19 @@ tf2 || refuse 'TF2 lost at shutdown'
 if [ -e "$ram/resume.next" ]; then
 	[ -f "$ram/resume.next" ] && [ -s "$ram/resume.next" ] &&
 		[ "$(stat -c %s "$ram/resume.next")" -le 1024 ] || refuse 'invalid game marker'
-	[ ! -e "$marker" ] && [ ! -d "$marker.new" ] || refuse 'occupied game marker'
-	cp "$ram/resume.next" "$marker.new"
-	mv "$marker.new" "$marker"
+	if [ -e "$marker" ]; then
+		# Low-battery standby already published this hint. Never leave a
+		# gap in cold recovery while the game is shutting down.
+		[ -f "$marker" ] || refuse 'invalid sleep marker'
+		cmp "$ram/resume.next" "$marker" || refuse 'sleep marker mismatch'
+	else
+		[ ! -d "$marker.new" ] || refuse 'occupied game marker'
+		cp "$ram/resume.next" "$marker.new"
+		mv "$marker.new" "$marker"
+	fi
 	sync -f .
+elif [ -e "$marker" ]; then
+	refuse 'missing sleep shutdown receipt'
 fi
 
 # Never invoke shutdown under the private /data overmount. Release the card

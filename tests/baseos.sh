@@ -139,6 +139,7 @@ if [ -f /record/standalone ]; then
     else
         [ ! -e "$HOME/resume" ]
     fi
+    if [ -f /record/asleep ]; then cp /record/asleep ../rg40xxv-resume-v1; fi
     if [ -f /record/next ]; then cp /record/next "$HOME/resume.next"; fi
     if [ ! -e /record/not-ready ]; then echo ready >"$HOME/ready"; fi
     if [ -e /record/usb ]; then echo host >/run/usb-storage-device; fi
@@ -240,6 +241,22 @@ standalone_tests() {
 	called 'BaseOS poweroff'
 	[[ ! -e $marker ]] || fail 'library exit rearmed old game'
 	grep -qx progress "$card/Saves/Retroflux/keep" || fail 'lost progress'
+
+	baseos_standalone 'shutdown while asleep keeps the checkpoint'
+	echo game >"$fixture/record/asleep"
+	cp "$fixture/record/asleep" "$fixture/record/next"
+	boot || fail 'sleep marker blocked shutdown'
+	called 'BaseOS poweroff'
+	cmp "$marker" "$fixture/record/asleep" || fail 'lost sleep marker'
+
+	for fault in missing different; do
+		baseos_standalone "sleep receipt $fault"
+		echo game >"$fixture/record/asleep"
+		if [[ $fault == different ]]; then echo other >"$fixture/record/next"; fi
+		if boot; then fail 'accepted unconfirmed sleep hint'; fi
+		absent poweroff
+		cmp "$marker" "$fixture/record/asleep" || fail 'changed unconfirmed sleep hint'
+	done
 
 	baseos_standalone 'oversized stale marker'
 	printf '%01025d' 1 >"$marker"

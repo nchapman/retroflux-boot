@@ -110,6 +110,11 @@ Handheld build for [battery warnings](#standalone-battery-warnings).
   Before sleep, Retroflux writes the automatic state and a one-use boot
   hint to TF2. If power is lost while asleep, the next boot can reopen
   Pause. Normal wake or cancellation removes the hint, not the save.
+  **Above 10%**, the V normally suspends after five seconds. **At 10%
+  or below on battery**, it stays dark and silent instead. Tap Power again
+  within 30 seconds of the first tap to wake, or let it shut down. A
+  charger detected at the final check cancels shutdown and relights the
+  screen. The library follows the same timing without a game hint.
   To **shut down**, hold Power while awake. Shutdown starts at 1.2 seconds
   without waiting for release. Let go once shutdown starts; don't keep
   holding for a forced cutoff. Let shutdown finish before removing TF2.
@@ -472,7 +477,8 @@ RAM log because disconnecting USB also disconnects ADB.
 
 On the dedicated V card, a non-charging low battery triggers a short
 warning in the library, in a game or on Pause. Plug in when it appears.
-The first warning is below **25%**, the existing minimum for sleep.
+The first awake warning is below **25%**. This is separate from the
+10% standalone sleep cutoff.
 Warnings escalate at **15%**, **10%** and **5%**. These are software
 thresholds, not estimates of remaining minutes or changes to the PMIC.
 
@@ -490,7 +496,7 @@ periodic alarm or proven long-duration standby budget. A standalone
 checkpoint protects progress, not the battery. For long breaks,
 hold Power while awake instead. Leave the firmware safety mechanisms alone.
 
-The warning and shutdown sequence is covered with simulated readings and
+The warnings and 30-second standby policy are covered with simulated readings and
 private socket tests, not a real discharge. Don't drain the device to
 test it. See [the Power protocol](architecture.md#power-is-a-negotiated-transition)
 for timing and cancellation.

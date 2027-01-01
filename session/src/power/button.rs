@@ -1,7 +1,7 @@
 //! Physical Power trials share one save and input protocol.
 //! A single poll owner can relight the panel even while the core is saving.
 use super::{Message, key, parse, receive, suspend};
-use super::{key::Press, marker::SleepMarker};
+use super::{key::Press, marker::SleepMarker, suspend::Standby};
 use crate::{
     battery::{self, Decision, Low, Monitor},
     panel,
@@ -14,6 +14,7 @@ use std::{
 };
 
 const GRACE: Duration = Duration::from_secs(5);
+const LOW_STANDBY: Duration = Duration::from_secs(30);
 const RECOVERY: Duration = Duration::from_secs(10);
 const ARM: Duration = Duration::from_secs(65);
 
@@ -36,7 +37,7 @@ fn handshake(stream: &mut UnixStream, live: bool) -> io::Result<()> {
 }
 
 type Gauge<'a> = &'a mut dyn FnMut() -> Option<Low>;
-type Sleep<'a> = &'a mut dyn FnMut(Instant) -> io::Result<bool>;
+type Sleep<'a> = &'a mut dyn FnMut(Instant) -> io::Result<Standby>;
 
 pub(super) fn serve(
     stream: &mut UnixStream,
@@ -49,8 +50,9 @@ pub(super) fn serve(
     let button = key::Button::default();
     let input_fd = input.as_raw_fd();
     let peer = stream.as_raw_fd();
-    let mut sleep =
-        audio.map(|mut ready| move |deadline| suspend::enter(input_fd, peer, deadline, &mut ready));
+    let mut sleep = audio.map(|mut ready| {
+        move |deadline| suspend::enter(input_fd, peer, deadline, standalone.is_some(), &mut ready)
+    });
     let mut watch = Watch::new(stream, input.as_raw_fd(), || button.read(&input))?;
     watch.hold_timer = standalone.map(|_| &button);
     if live {
@@ -71,14 +73,17 @@ pub(super) fn serve(
             }
             let start = Instant::now();
             let mut panel = panel::blank()?;
-            watch.cycle(
+            if watch.cycle(
                 start,
                 GRACE,
                 RECOVERY,
                 || panel.restore(),
                 sleep.as_mut().map(|run| run as Sleep<'_>),
                 standalone.map(|_| SleepMarker::tf2()),
-            )?;
+            )? {
+                panel.leave_for_shutdown();
+                return Ok(());
+            }
             watch.rearm()?;
             if sleep.is_some() {
                 button.rearm()?;
@@ -93,7 +98,8 @@ pub(super) fn serve(
     }
     let start = Instant::now();
     let mut panel = panel::blank()?;
-    watch.cycle(start, GRACE, RECOVERY, || panel.restore(), None, None)
+    watch.cycle(start, GRACE, RECOVERY, || panel.restore(), None, None)?;
+    Ok(())
 }
 
 enum Event {
@@ -165,8 +171,7 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
         self.listening(Duration::from_secs(35), false, |_| Ok(()))
     }
 
-    // Only the awake standalone loop can close. Do not carry discharge
-    // confirmations across a tap, suspend, or cancelled checkpoint.
+    // Never carry discharge confirmations across a tap or a cancelled checkpoint.
     fn wait_awake(&mut self, mut gauge: Option<Gauge<'_>>) -> io::Result<bool> {
         let interval = self.heartbeat.ok_or(ErrorKind::InvalidInput)?;
         let standalone = gauge.is_some();
@@ -258,6 +263,23 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
         }
     }
 
+    // The first five seconds already elapsed during save and audio release.
+    // The remaining wait fits inside the prepared peer's 45-second timeout.
+    fn countdown(
+        &mut self,
+        deadline: Instant,
+        confirm: impl FnOnce(libc::c_int, libc::c_int) -> io::Result<bool>,
+    ) -> io::Result<&'static str> {
+        match self.next(deadline, false)? {
+            Event::Press(_) => Ok("wake"),
+            Event::Timer if self.used == 0 && confirm(self.input, self.peer.as_raw_fd())? => {
+                Ok("close")
+            }
+            _ => Ok("cancel"),
+        }
+    }
+
+    // True transfers the blackout and the checkpoint to orderly shutdown.
     fn cycle(
         &mut self,
         start: Instant,
@@ -266,7 +288,7 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
         mut restore: impl FnMut() -> io::Result<()>,
         sleep: Option<Sleep<'_>>,
         mut marker: Option<SleepMarker<'_>>,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let end = start + recovery;
         let mut wake = false;
         if marker.is_some() {
@@ -327,7 +349,19 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
                     match self.next(end.min(Instant::now() + Duration::from_millis(30)), false)? {
                         Event::Press(_) => break "wake",
                         Event::Timer if self.used == 0 && Instant::now() < end => {
-                            break if run(end)? { "wake" } else { "cancel" };
+                            break match run(end)? {
+                                Standby::Wake => "wake",
+                                Standby::Cancel => "cancel",
+                                Standby::Countdown(confirm) if marker.is_some() => {
+                                    // Renew the watchdog for the dark wait and teardown.
+                                    if self.ping(false, None, &mut restore)?.is_some() {
+                                        wake = true;
+                                        break "wake";
+                                    }
+                                    self.countdown(start + LOW_STANDBY, confirm)?
+                                }
+                                Standby::Countdown(_) => "cancel",
+                            };
                         }
                         _ => break "cancel",
                     }
@@ -339,6 +373,16 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
                 break "wake";
             }
         };
+        if result == "close" {
+            let marker = marker.ok_or(ErrorKind::InvalidData)?;
+            self.send("close")?;
+            marker.keep_for_shutdown();
+            eprintln!(
+                "session: low standby close requested at {:?}",
+                start.elapsed()
+            );
+            return Ok(true);
+        }
         if let Some(marker) = &mut marker
             && let Err(error) = marker.retire()
         {
@@ -353,7 +397,8 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
             "session: button {result} at {:?} ({phase:?})",
             start.elapsed()
         );
-        self.send(result)
+        self.send(result)?;
+        Ok(false)
     }
 
     fn next(&mut self, deadline: Instant, holds: bool) -> io::Result<Event> {

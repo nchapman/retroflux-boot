@@ -5,6 +5,7 @@ use std::{fs::read_to_string, time::Instant};
 const GAUGE: &str = "/sys/class/power_supply/axp2202-battery/uevent";
 const USB: &str = "/sys/class/power_supply/axp2202-usb/online";
 pub const SLEEP_RESERVE: u8 = 25;
+pub const LOW_SLEEP: u8 = 10;
 const CRITICAL: u8 = 5;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -44,6 +45,19 @@ fn reading(sample: &str) -> Option<(u8, &str)> {
         "Charging" | "Discharging" | "Not charging" | "Full" => Some((percent, status)),
         _ => None,
     }
+}
+
+pub fn shutdown_in_standby() -> bool {
+    let Ok(sample) = read_to_string(GAUGE) else {
+        return false;
+    };
+    reading(&sample).is_some_and(|(percent, status)| {
+        low_for_sleep(percent, status, read_to_string(USB).ok().as_deref())
+    })
+}
+
+fn low_for_sleep(percent: u8, status: &str, usb: Option<&str>) -> bool {
+    percent <= LOW_SLEEP && status == "Discharging" && usb.map(str::trim) == Some("0")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +216,21 @@ mod tests {
             assert_eq!(next(Some(critical)), Decision::Warn(critical));
             assert_eq!(next(Some(critical)), Decision::Warn(critical));
             assert_eq!(next(Some(critical)), Decision::Close);
+        }
+    }
+
+    #[test]
+    fn only_a_confirmed_low_discharge_can_start_or_finish_dark_shutdown() {
+        for (percent, status, usb, expected) in [
+            (11, "Discharging", Some("0"), false),
+            (10, "Discharging", Some("0\n"), true),
+            (0, "Discharging", Some("0"), true),
+            (9, "Charging", Some("0"), false),
+            (8, "Not charging", Some("0"), false),
+            (6, "Discharging", Some("1"), false),
+            (5, "Discharging", None, false),
+        ] {
+            assert_eq!(low_for_sleep(percent, status, usb), expected);
         }
     }
 

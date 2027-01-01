@@ -18,13 +18,13 @@ struct Trial {
 
 impl Trial {
     fn start(grace: Duration, recovery: Duration) -> Self {
-        Self::with_sleep(grace, recovery, None::<fn(Instant) -> io::Result<bool>>)
+        Self::with_sleep(grace, recovery, None::<fn(Instant) -> io::Result<Standby>>)
     }
 
     fn with_sleep(
         grace: Duration,
         recovery: Duration,
-        mut sleep: Option<impl FnMut(Instant) -> io::Result<bool> + Send + 'static>,
+        mut sleep: Option<impl FnMut(Instant) -> io::Result<Standby> + Send + 'static>,
     ) -> Self {
         let (mut stream, peer) = UnixStream::pair().unwrap();
         let (mut input, tap) = UnixStream::pair().unwrap();
@@ -49,7 +49,8 @@ impl Trial {
                 },
                 sleep.as_mut().map(|run| run as Sleep<'_>),
                 None,
-            )
+            )?;
+            Ok(())
         });
         let mut trial = Self {
             peer,
@@ -84,6 +85,31 @@ impl Trial {
 }
 
 #[test]
+fn low_standby_is_interruptible_and_requires_a_fresh_confirmation_at_expiry() {
+    let (mut stream, _peer) = UnixStream::pair().unwrap();
+    let (mut input, mut tap) = UnixStream::pair().unwrap();
+    let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
+        input.read_exact(&mut [0])?;
+        Ok(Some(Press::Tap))
+    })
+    .unwrap();
+    tap.write_all(&[1]).unwrap();
+    assert_eq!(
+        watch
+            .countdown(Instant::now() + WAIT, |_, _| panic!("tap should wake"))
+            .unwrap(),
+        "wake"
+    );
+    let deadline = Instant::now() + SHORT;
+    assert_eq!(watch.countdown(deadline, |_, _| Ok(true)).unwrap(), "close");
+    assert!(Instant::now() >= deadline);
+    assert_eq!(
+        watch.countdown(Instant::now(), |_, _| Ok(false)).unwrap(),
+        "cancel"
+    );
+}
+
+#[test]
 fn standalone_sleep_arms_the_boot_hint_only_until_wake_or_cancel() {
     use std::fs;
     let dir = std::env::temp_dir().join(format!("sleep-{}", std::process::id()));
@@ -92,9 +118,11 @@ fn standalone_sleep_arms_the_boot_hint_only_until_wake_or_cancel() {
     let hint = format!("pause-v1:{}", "a".repeat(64));
     for (receipt, expected, result, fail_cleanup) in [
         (Some(hint.as_str()), "wake", true, false),
+        (Some(hint.as_str()), "close", true, false),
         (Some(hint.as_str()), "cancel", false, false),
         (Some(hint.as_str()), "cancel", true, true),
         (Some("library"), "wake", true, false),
+        (Some("library"), "close", true, false),
         (None, "cancel", false, false),
         (Some("../bad"), "cancel", false, false),
     ] {
@@ -125,7 +153,11 @@ fn standalone_sleep_arms_the_boot_hint_only_until_wake_or_cancel() {
                 assert_eq!(op()["op"], "prepare");
                 writeln!(peer, "{{\"v\":1,\"op\":\"prepared\",\"id\":1}}").unwrap();
             }
-            assert_eq!(op()["op"], expected);
+            if expected == "close" {
+                assert_eq!(op()["op"], "heartbeat");
+                writeln!(peer, "{{\"v\":1,\"op\":\"listening\",\"id\":1}}").unwrap();
+            }
+            assert_eq!(op(), serde_json::json!({"v":1,"op":expected,"id":1}));
         });
         let mut called = false;
         let mut suspend = |_| {
@@ -138,14 +170,27 @@ fn standalone_sleep_arms_the_boot_hint_only_until_wake_or_cancel() {
             if fail_cleanup {
                 fs::write(dir.join("fail-sync"), "").unwrap();
             }
-            Ok(result)
+            if expected == "close" {
+                return Ok(Standby::Countdown(|_, _| Ok(true)));
+            }
+            Ok(if result {
+                Standby::Wake
+            } else {
+                Standby::Cancel
+            })
         };
         let mut lit = false;
-        watch
+        // Backdate the tap rather than waiting out a production countdown.
+        let elapsed = if expected == "close" {
+            LOW_STANDBY
+        } else {
+            Duration::ZERO
+        };
+        let closing = watch
             .cycle(
-                Instant::now(),
+                Instant::now() - elapsed,
                 Duration::ZERO,
-                WAIT,
+                WAIT + elapsed,
                 || {
                     lit = true;
                     Ok(())
@@ -161,9 +206,13 @@ fn standalone_sleep_arms_the_boot_hint_only_until_wake_or_cancel() {
             )
             .unwrap();
         frontend.join().unwrap();
-        assert!(lit);
+        assert_eq!(closing, expected == "close");
+        assert_eq!(lit, !closing);
         assert_eq!(called, valid);
-        assert!(!marker.exists());
+        assert_eq!(marker.exists(), closing && receipt != Some("library"));
+        if marker.exists() {
+            fs::remove_file(&marker).unwrap();
+        }
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -304,7 +353,11 @@ fn only_a_confirmed_suspend_resumes_without_a_second_tap() {
             WAIT,
             Some(move |_| {
                 calls.send(()).unwrap();
-                Ok(success)
+                Ok(if success {
+                    Standby::Wake
+                } else {
+                    Standby::Cancel
+                })
             }),
         );
         trial

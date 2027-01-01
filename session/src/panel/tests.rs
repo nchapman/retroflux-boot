@@ -103,6 +103,17 @@ fn wake_restores_the_selected_level_and_returns_control_to_the_ui() {
 }
 
 #[test]
+fn dark_shutdown_leaves_the_panel_for_shell_recovery_after_teardown() {
+    trial(|lcd, lease| {
+        let guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
+        guard.leave_for_shutdown();
+        assert_eq!(lcd.value.get(), 0);
+        release(lcd, lease).unwrap();
+        assert_eq!(lcd.value.get(), START);
+    });
+}
+
+#[test]
 fn recovery_covers_either_side_of_an_interrupted_ioctl() {
     trial(|lcd, lease| {
         for state in [14, 10] {

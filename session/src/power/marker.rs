@@ -61,6 +61,12 @@ impl<'a> SleepMarker<'a> {
         Ok(())
     }
 
+    // Keep the synced hint across shutdown. The launcher requires a
+    // matching clean-exit receipt before handing off to BaseOS.
+    pub(super) fn keep_for_shutdown(mut self) {
+        self.owned = None;
+    }
+
     pub(super) fn retire(&mut self) -> io::Result<()> {
         if let Some(hint) = &self.owned {
             let marker = self.dir.join(NAME);

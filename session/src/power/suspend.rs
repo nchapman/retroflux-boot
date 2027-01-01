@@ -36,11 +36,17 @@ fn idle(audio_ready: &mut impl FnMut() -> bool) -> io::Result<()> {
     Ok(())
 }
 
-fn enough_reserve(sample: Option<battery::Battery>) -> bool {
-    sample.is_some_and(|b| b.percent >= battery::SLEEP_RESERVE)
+fn enough_reserve(sample: Option<battery::Battery>, standalone: bool) -> bool {
+    sample.is_some_and(|b| {
+        if standalone {
+            b.percent > battery::LOW_SLEEP
+        } else {
+            b.percent >= battery::SLEEP_RESERVE
+        }
+    })
 }
 
-fn available() -> io::Result<()> {
+fn available(standalone: bool) -> io::Result<()> {
     crate::verify_trial_device()?;
     if Path::new("/run/baseos-shutting-down").try_exists()?
         || Path::new("/run/usb-storage-device").try_exists()?
@@ -48,7 +54,7 @@ fn available() -> io::Result<()> {
         || !read("/sys/power/pm_test")?.starts_with("[none] ")
         || read("/sys/bus/i2c/devices/5-0034/power/wakeup")?.trim() != "enabled"
         || !read("/sys/class/disp/disp/attr/sys")?.contains("backlight(  0)")
-        || !enough_reserve(battery::baseos())
+        || !enough_reserve(battery::baseos(), standalone)
         || !matches!(
             read("/sys/class/thermal/thermal_zone0/temp")?
                 .trim()
@@ -92,8 +98,8 @@ fn sample(phase: &str) -> Option<battery::Battery> {
     reading
 }
 
-fn request(input: RawFd, peer: RawFd, deadline: Instant) -> io::Result<()> {
-    available()?;
+fn request(input: RawFd, peer: RawFd, deadline: Instant, standalone: bool) -> io::Result<()> {
+    available(standalone)?;
     let before = successes(&read(STATS)?)?;
     // Open the existing attribute only, never create or truncate a file.
     let mut state = File::options().write(true).open(STATE)?;
@@ -112,30 +118,44 @@ fn request(input: RawFd, peer: RawFd, deadline: Instant) -> io::Result<()> {
     Ok(())
 }
 
+pub(super) enum Standby {
+    Wake,
+    Cancel,
+    Countdown(fn(RawFd, RawFd) -> io::Result<bool>),
+}
+
+fn confirm_shutdown(input: RawFd, peer: RawFd) -> io::Result<bool> {
+    Ok(battery::shutdown_in_standby() && key::released(input)? && quiet(input, peer)?)
+}
+
 pub(super) fn enter(
     input: RawFd,
     peer: RawFd,
     deadline: Instant,
+    standalone: bool,
     audio_ready: &mut impl FnMut() -> bool,
-) -> io::Result<bool> {
+) -> io::Result<Standby> {
     idle(audio_ready)?;
+    if standalone && battery::shutdown_in_standby() {
+        return Ok(Standby::Countdown(confirm_shutdown));
+    }
     sample("before mem");
-    let result = request(input, peer, deadline);
+    let result = request(input, peer, deadline, standalone);
     let after = sample("after mem");
     // Even a failed write may have cycled drivers. A lost gain lease must
     // close the session, not make a manual resume at unknown gain possible.
     idle(audio_ready)?;
     if let Err(error) = result {
         eprintln!("session: suspend cancelled: {error}");
-        return Ok(false);
+        return Ok(Standby::Cancel);
     }
     // Userspace cannot supervise the battery during mem. Relight on a
     // low or missing reading but don't automatically restart gameplay.
-    if !enough_reserve(after) {
+    if !enough_reserve(after, standalone) {
         eprintln!("session: wake to Pause: battery reserve low or unavailable");
-        return Ok(false);
+        return Ok(Standby::Cancel);
     }
-    Ok(true)
+    Ok(Standby::Wake)
 }
 
 #[cfg(test)]
@@ -145,11 +165,24 @@ mod tests {
 
     #[test]
     fn low_or_unknown_reserve_blocks_sleep_and_automatic_play_after_wake() {
-        assert!(!enough_reserve(None));
+        assert!(!enough_reserve(None, true));
+        for (percent, allowed) in [(0, false), (10, false), (11, true), (24, true)] {
+            assert_eq!(
+                enough_reserve(
+                    Some(battery::Battery {
+                        percent,
+                        charging: false
+                    }),
+                    true
+                ),
+                allowed
+            );
+        }
+        assert!(!enough_reserve(None, false));
         for (percent, allowed) in [(0, false), (5, false), (24, false), (25, true), (100, true)] {
             for charging in [true, false] {
                 assert_eq!(
-                    enough_reserve(Some(battery::Battery { percent, charging })),
+                    enough_reserve(Some(battery::Battery { percent, charging }), false),
                     allowed
                 );
             }

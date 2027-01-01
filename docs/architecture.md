@@ -481,7 +481,7 @@ independent emergency protection are established.
 
 On the dedicated V card, `RETROFLUX_STANDALONE=1` requires `listen` and
 `RETROFLUX_TRIAL_POWER=suspend`. Handheld inherits the standalone flag.
-Only while awake and listening, holding Power for 1.2 seconds sends
+While awake and listening, holding Power for 1.2 seconds sends
 `close` with the current live ticket instead of `doze`. A fresh down
 (at most 600 ms queued) arms a monotonic deadline. Drain queued edges
 before checking that Power is still down at expiry. A fresh release
@@ -501,6 +501,20 @@ Missing or invalid receipts and write failures cancel sleep. The deep
 barrier checks audio release without replacing the paused snapshot.
 Before sending `wake` or `cancel`, remove and sync the sleep hint, not
 the state. A cold boot consumes the hint instead if power was lost.
+
+After `prepared` and verified audio release, standalone allows kernel
+suspend only above 10% (the attended trial still requires 25%). At 10%
+or less with confirmed discharge and USB offline, stay in userspace with
+input inhibited and the LCD blank until 30 seconds **from the first tap**.
+A second tap wakes normally. At expiry recheck battery, USB, key release
+and the two descriptors. Only a confirmed low discharge with no pending
+input or protocol traffic permits `close` on that same prepared ticket.
+Otherwise cancel. Missing readings never authorize suspend or shutdown.
+
+On this close, leave the LCD lease for shell recovery after teardown.
+Keep the sleep hint armed through the normal exit save: the launcher
+requires an identical `resume.next` before poweroff. A library exit has
+neither file.
 
 Standalone supervision also [checks the battery](baseos.md#standalone-battery-warnings)
 on arming, after rearm and at awake heartbeat intervals. On a low reading

@@ -193,6 +193,11 @@ fn blackout<'a>(
 }
 
 impl Blackout<'_> {
+    // Keep the LCD dark through game teardown. The shell owns final recovery.
+    pub fn leave_for_shutdown(mut self) {
+        self.level = None;
+    }
+
     pub fn restore(&mut self) -> io::Result<()> {
         if let Some(level) = self.level.as_deref().copied() {
             let levels = [level, 0];
