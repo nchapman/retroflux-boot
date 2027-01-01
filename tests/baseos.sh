@@ -146,6 +146,10 @@ else
     [ -z "${RETROFLUX_STANDALONE+x}" ]
     [ -f used.sh ] && [ ! -e /mnt/sdcard/System/launch_frontend.sh ] || exit 1
 fi
+if [ -f /record/expect-framebuffer ]; then
+    cmp /record/expect-framebuffer /dev/fb0 >>/record/calls || exit 1
+    echo "framebuffer checked" >>/record/calls
+fi
 echo "session $* $RETROFLUX_DEVICE $RETROFLUX_RENDERER ${RETROFLUX_GAME_TRANSITION-unset}" >>/record/calls
 if [ -e /record/jack ]; then echo HEADPHONE=1 >/record/jack; fi
 if [ -e /record/interrupt ]; then
@@ -191,11 +195,32 @@ EOF
 	chmod +x "$fixture/sbin/poweroff" "$fixture/bin/sleep"
 }
 
+# Simulate both scanout pages and guard the end of the framebuffer.
+baseos_display() {
+	local fb=$fixture/sys/class/graphics/fb0
+	echo 32 >"$fb/bits_per_pixel"
+	echo 2560 >"$fb/stride"
+	dd if=/dev/null of="$fixture/zero" bs=4096 seek=601 2>/dev/null
+	dd if="$fixture/zero" of="$fixture/fb0" bs=4096 count=600 2>/dev/null
+	printf 'guard' >>"$fixture/fb0"
+	cp "$fixture/fb0" "$fixture/record/expect-framebuffer"
+	printf 'splash' | dd of="$fixture/fb0" conv=notrunc 2>/dev/null
+	printf 'launcher' | dd of="$fixture/fb0" bs=1 seek=2457592 conv=notrunc 2>/dev/null
+	cat >"$fixture/bin/stat" <<'EOF'
+#!/bin/sh
+if [ "$*" = '-c %t:%T /dev/fb0' ]; then echo 1d:0; exit 0; fi
+exec /bin/stat "$@"
+EOF
+	chmod +x "$fixture/bin/stat"
+}
+
 standalone_tests() {
 	local marker
 	baseos_standalone 'save, power off and resume once'
+	baseos_display
 	echo 'opaque game id' >"$fixture/record/next"
 	boot || fail 'standalone game shutdown'
+	before 'framebuffer checked' 'session listen'
 	called 'session listen'
 	before 'lineout volume 31' 'sync -f .'
 	before 'sync -f .' 'BaseOS poweroff'
@@ -279,7 +304,23 @@ baseos_tests() {
 	if boot; then fail 'request replayed'; fi
 	absent session
 
+	baseos_fixture 'read-only framebuffer does not block startup'
+	baseos_display
+	touch "$fixture/record/read-only-fb"
+	cp "$fixture/fb0" "$fixture/record/expect-framebuffer"
+	boot || fail 'failed splash clear stopped launch'
+	grep -q 'could not clear the splash' "$ram/log" || fail 'missing splash warning'
+	called 'framebuffer checked'
+
+	baseos_fixture 'unknown framebuffer layout still launches without writing'
+	baseos_display
+	echo 1280 >"$fixture/sys/class/graphics/fb0/stride"
+	cp "$fixture/fb0" "$fixture/record/expect-framebuffer"
+	boot || fail 'unexpected stride stopped launch or changed framebuffer'
+	called 'framebuffer checked'
+
 	baseos_fixture 'interactive library'
+	baseos_display
 	echo library >"$ram/request"
 	boot || fail 'library failed'
 	called 'session library rg40xxv vulkan instant'

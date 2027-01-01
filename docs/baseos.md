@@ -621,6 +621,19 @@ ALSA restores controls on close; shell checks and repairs the known baseline
 on child failure. This isn't a hotplug handler or protection against the
 entire process tree being killed. Don't change routes during a trial.
 
+### Display handoff
+
+The BaseOS 1.7.2 [PanVK fbdev driver](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/drivers/vulkan/patches/0001-panvk-vk-khr-display-on-fbdev.patch)
+saves both framebuffer pages when it creates a swapchain and restores
+them, including the original pan offset, when it destroys one. Without
+a clear, the firmware logo or missing-frontend prompt can reappear between
+the library and Pulse and again during shutdown.
+
+Just before starting the supervisor, the V session clears both 640×480
+pages to black once (960 rows at 2560 bytes each). This is best effort,
+only for the known 32-bit internal framebuffer. It doesn't replace the
+boot logo, change brightness or pan, or compete with the running renderer.
+
 ### Vulkan: separate launch from steady play
 
 A second RAM-only pass reproduced the short Vulkan result without framebuffer

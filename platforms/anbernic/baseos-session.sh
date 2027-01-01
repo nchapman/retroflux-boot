@@ -207,4 +207,14 @@ if [ "$mode" = library ] || [ "$mode" = listen ]; then
 		mixer sget 'lineout volume' | grep -qF 'Mono: 0 [0%]' || exit 1
 	export RETROFLUX_TRIAL_PANEL=1 RETROFLUX_TRIAL_VOLUME=1
 fi
+# BaseOS PanVK saves both fbdev pages at swapchain creation and restores
+# them on teardown. Give it black, not the boot splash, before any renderer
+# opens. Never clear over a running frontend or change pan or backlight.
+fb=/sys/class/graphics/fb0
+if [ -e /dev/fb0 ] && [ "$(stat -c '%t:%T' /dev/fb0)" = 1d:0 ] &&
+	grep -qx '640,960' "$fb/virtual_size" && grep -qx 32 "$fb/bits_per_pixel" &&
+	grep -qx 2560 "$fb/stride" && grep -qx 'HDMI=0' /sys/class/switch/hdmi/state; then
+	dd if=/dev/zero of=/dev/fb0 bs=40960 count=60 conv=notrunc status=none ||
+		echo 'Retroflux: could not clear the splash' >&2
+fi
 ALSA_CONFIG_PATH="$ram/alsa.conf" LD_LIBRARY_PATH="$PWD/lib" ./retroflux-device-session "$mode"

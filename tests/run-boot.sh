@@ -199,6 +199,11 @@ boot() {
 	fi
 	if [[ $entry == /mnt/sdcard/System/launch_frontend.sh ]]; then
 		args+=(--ro-bind "$fixture/bin" /usr/bin --ro-bind "$fixture/sbin" /usr/sbin --ro-bind "$fixture/run" /run)
+		if [[ -f $fixture/fb0 ]]; then
+			local access=--bind
+			if [[ -e $fixture/record/read-only-fb ]]; then access=--ro-bind; fi
+			args+=("$access" "$fixture/fb0" /dev/fb0 --ro-bind "$fixture/zero" /dev/zero)
+		fi
 	fi
 	if [[ -d $fixture/etc ]]; then
 		args+=(--bind "$fixture/tmp" /tmp --ro-bind "$fixture/etc" /etc)
