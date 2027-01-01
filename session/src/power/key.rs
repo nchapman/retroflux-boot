@@ -14,6 +14,7 @@ const SYN_DROPPED: u16 = 3;
 const EV_KEY: u16 = 1;
 const KEY_POWER: u16 = 116;
 const MAX_TAP: Duration = Duration::from_millis(600);
+const HOLD: Duration = Duration::from_millis(1200);
 
 pub(super) fn open() -> io::Result<File> {
     crate::verify_trial_device()?;
@@ -74,7 +75,7 @@ pub(super) fn released(fd: libc::c_int) -> io::Result<bool> {
     Ok(n as usize == bits.len() && bits[key / 8] & (1 << (key % 8)) == 0)
 }
 
-fn now() -> io::Result<Duration> {
+pub(super) fn now() -> io::Result<Duration> {
     let mut t = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -108,20 +109,48 @@ impl Button {
         Ok(())
     }
 
-    // Stop at the first gesture, leaving any second tap readable for the next poll.
-    pub(super) fn read(&self, file: &File) -> io::Result<Option<Press>> {
-        self.read_with_clock(file, now)
+    #[cfg(test)]
+    pub(super) fn start_hold(&self, start: Duration) {
+        self.pressed.set(Some(start));
+        self.can_hold.set(true);
     }
 
-    fn read_with_clock(
+    pub(super) fn hold_wait(
+        &self,
+        clock: impl FnOnce() -> io::Result<Duration>,
+    ) -> io::Result<Option<Duration>> {
+        let Some(start) = self.pressed.get().filter(|_| self.can_hold.get()) else {
+            return Ok(None);
+        };
+        Ok(Some((start + HOLD).saturating_sub(clock()?)))
+    }
+
+    // Stop at the first gesture, leaving any second tap readable for the next poll.
+    pub(super) fn read(&self, file: &File) -> io::Result<Option<Press>> {
+        self.read_with_clock(file, now, || released(file.as_raw_fd()))
+    }
+
+    pub(super) fn read_with_clock(
         &self,
         mut file: &File,
         clock: impl Fn() -> io::Result<Duration>,
+        is_up: impl Fn() -> io::Result<bool>,
     ) -> io::Result<Option<Press>> {
         let mut bytes = [0; size_of::<libc::input_event>()];
         for _ in 0..16 {
             match file.read(&mut bytes) {
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    // Drain queued edges first: a short press may have ended
+                    // before the deadline even if this thread woke up late.
+                    if self.hold_wait(&clock)? == Some(Duration::ZERO) {
+                        self.can_hold.set(false);
+                        if !is_up()? {
+                            self.pressed.set(None);
+                            return Ok(Some(Press::Hold));
+                        }
+                    }
+                    break;
+                }
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => return Err(e),
                 Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
@@ -167,9 +196,7 @@ impl Button {
                     if held <= MAX_TAP {
                         return Ok(Some(Press::Tap));
                     }
-                    if self.can_hold.get()
-                        && (Duration::from_millis(1200)..=Duration::from_secs(3)).contains(&held)
-                    {
+                    if self.can_hold.get() && held >= HOLD {
                         return Ok(Some(Press::Hold));
                     }
                 }
@@ -276,7 +303,66 @@ mod tests {
     }
 
     #[test]
-    fn bounded_hold_requires_fresh_matching_edges_and_fires_once_on_release() {
+    fn hold_fires_once_while_still_down_with_or_without_autorepeat() {
+        let ms = Duration::from_millis;
+        let down = ms(10_000);
+        for repeats in [false, true] {
+            let (file, peer) = stream();
+            let button = Button::default();
+            let read = |elapsed| {
+                button
+                    .read_with_clock(&file, || Ok(down + ms(elapsed)), || Ok(false))
+                    .unwrap()
+            };
+            send(&peer, down, EV_KEY, KEY_POWER, 1);
+            assert_eq!(read(0), None);
+            if repeats {
+                for elapsed in [257, 317, 1187] {
+                    send(&peer, down + ms(elapsed), EV_KEY, KEY_POWER, 2);
+                    assert_eq!(read(elapsed), None);
+                }
+            }
+            assert_eq!(read(1199), None);
+            assert_eq!(read(1200), Some(Press::Hold));
+            send(&peer, down + ms(1237), EV_KEY, KEY_POWER, 2);
+            assert_eq!(read(1237), None);
+            send(&peer, down + ms(4000), EV_KEY, KEY_POWER, 0);
+            assert_eq!(read(4000), None);
+        }
+    }
+
+    #[test]
+    fn expired_timer_checks_physical_state_and_drains_queued_releases_first() {
+        let down = Duration::from_secs(10);
+        let (file, peer) = stream();
+        let button = Button::default();
+        button.start_hold(down);
+        let expired = || Ok(down + HOLD);
+        assert_eq!(
+            button.read_with_clock(&file, expired, || Ok(true)).unwrap(),
+            None
+        );
+        assert_eq!(button.hold_wait(expired).unwrap(), None);
+
+        button.start_hold(down);
+        send(
+            &peer,
+            down + Duration::from_millis(1150),
+            EV_KEY,
+            KEY_POWER,
+            0,
+        );
+        assert_eq!(
+            button
+                .read_with_clock(&file, expired, || panic!("already released"))
+                .unwrap(),
+            None
+        );
+        assert_eq!(button.hold_wait(expired).unwrap(), None);
+    }
+
+    #[test]
+    fn queued_release_uses_fresh_edges_even_if_the_timer_has_not_run() {
         let ms = Duration::from_millis;
         let down = ms(10_000);
         for (length, down_age, up_age, expected) in [
@@ -285,13 +371,17 @@ mod tests {
             (1199, 0, 0, None),
             (1200, 0, 0, Some(Press::Hold)),
             (3000, 600, 600, Some(Press::Hold)),
-            (3001, 0, 0, None),
+            (3001, 0, 0, Some(Press::Hold)),
             (1500, 601, 0, None),
             (1500, 0, 601, None),
         ] {
             let (file, peer) = stream();
             let button = Button::default();
-            let read = |at| button.read_with_clock(&file, || Ok(at)).unwrap();
+            let read = |at| {
+                button
+                    .read_with_clock(&file, || Ok(at), || Ok(false))
+                    .unwrap()
+            };
             send(&peer, down, EV_KEY, KEY_POWER, 1);
             assert_eq!(read(down + ms(down_age)), None);
             send(&peer, down + ms(600), EV_KEY, KEY_POWER, 2);
@@ -313,13 +403,23 @@ mod tests {
             for &value in edges {
                 send(&peer, down, EV_KEY, KEY_POWER, value);
             }
-            assert_eq!(button.read_with_clock(&file, || Ok(down)).unwrap(), None);
+            assert_eq!(
+                button
+                    .read_with_clock(&file, || Ok(down), || Ok(false))
+                    .unwrap(),
+                None
+            );
             if edges == [1] {
                 button.rearm().unwrap();
             }
             let up = down + Duration::from_secs(2);
             send(&peer, up, EV_KEY, KEY_POWER, 0);
-            assert_eq!(button.read_with_clock(&file, || Ok(up)).unwrap(), None);
+            assert_eq!(
+                button
+                    .read_with_clock(&file, || Ok(up), || Ok(false))
+                    .unwrap(),
+                None
+            );
         }
     }
 

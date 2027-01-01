@@ -299,6 +299,27 @@ fn standalone_hold_closes_only_while_awake_on_the_current_ticket() {
 }
 
 #[test]
+fn silent_key_wakes_the_poll_loop_to_close_without_release() {
+    let (mut stream, mut peer) = UnixStream::pair().unwrap();
+    let (input, _key) = UnixStream::pair().unwrap();
+    input.set_nonblocking(true).unwrap();
+    let file = std::fs::File::from(std::os::fd::OwnedFd::from(input));
+    let button = key::Button::default();
+    button.start_hold(key::now().unwrap() - Duration::from_millis(1170));
+    let mut watch = Watch::new(&mut stream, file.as_raw_fd(), || {
+        button.read_with_clock(&file, key::now, || Ok(false))
+    })
+    .unwrap();
+    watch.hold_timer = Some(&button);
+    watch.heartbeat = Some(WAIT);
+    peer.set_read_timeout(Some(WAIT)).unwrap();
+    assert!(watch.wait_awake(true).unwrap());
+    let mut sent = String::new();
+    BufReader::new(&mut peer).read_line(&mut sent).unwrap();
+    assert_eq!(sent, "{\"v\":1,\"op\":\"close\",\"id\":1}\n");
+}
+
+#[test]
 fn hold_during_heartbeat_waits_for_matching_listening() {
     for id in [1, 2] {
         let (mut stream, mut peer) = UnixStream::pair().unwrap();

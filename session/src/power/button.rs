@@ -48,6 +48,7 @@ pub(super) fn serve(
     let mut sleep =
         audio.map(|mut ready| move |deadline| suspend::enter(input_fd, peer, deadline, &mut ready));
     let mut watch = Watch::new(stream, input.as_raw_fd(), || button.read(&input))?;
+    watch.hold_timer = standalone.map(|_| &button);
     if live {
         if let Some(ready) = standalone {
             ready.store(true, Ordering::Release);
@@ -98,6 +99,7 @@ struct Watch<'a, F> {
     peer: &'a mut UnixStream,
     input: libc::c_int,
     read: F,
+    hold_timer: Option<&'a key::Button>,
     line: [u8; 256],
     used: usize,
     id: u64,
@@ -111,6 +113,7 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
             peer,
             input,
             read,
+            hold_timer: None,
             line: [0; 256],
             used: 0,
             id: 1,
@@ -155,7 +158,7 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
         self.listening(Duration::from_secs(35), false, |_| Ok(()))
     }
 
-    // Only this awake wait may turn a release into an orderly close. Never
+    // Only this awake wait may turn a hold into an orderly close. Never
     // blank the panel, request a checkpoint or enter suspend on this path.
     fn wait_awake(&mut self, standalone: bool) -> io::Result<bool> {
         match self.wait_press(standalone, || Ok(()))? {
@@ -297,7 +300,14 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
                 events: libc::POLLIN,
                 revents: 0,
             });
-            let ms = remaining.as_micros().div_ceil(1000).max(1) as libc::c_int;
+            // Wake even on a silent key (no auto-repeat). The hold timer
+            // never replaces or extends a protocol deadline.
+            let hold = match self.hold_timer {
+                Some(button) if holds => button.hold_wait(key::now)?,
+                _ => None,
+            };
+            let timeout = remaining.min(hold.unwrap_or(remaining));
+            let ms = timeout.as_micros().div_ceil(1000) as libc::c_int;
             // SAFETY: both owned endpoints remain open during this synchronous
             // call and the array contains exactly two initialized pollfds.
             if unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) } < 0 {
@@ -314,7 +324,7 @@ impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
             if fds[1].revents & !libc::POLLIN != 0 {
                 return Err(ErrorKind::BrokenPipe.into());
             }
-            if fds[0].revents != 0
+            if (fds[0].revents != 0 || hold == Some(Duration::ZERO))
                 && let Some(press) = (self.read)().map_err(io::Error::other)?
                 && (press == Press::Tap || holds)
             {

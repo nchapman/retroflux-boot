@@ -99,9 +99,9 @@ attended and charged. Leave headphones and HDMI disconnected; there is
 no hotplug protection or validated low-battery shutdown policy.
 
 - Tap Power to [sleep or wake](#attended-suspend-to-ram-rg40xx-v-only).
-  To **shut down**, with the screen awake, hold Power for about two
-  seconds **and release** (accepted range 1.2–3 seconds). Don't keep
-  holding for a forced cutoff. Let shutdown complete before removing TF2.
+  To **shut down**, hold Power while awake. Shutdown starts at 1.2 seconds
+  without waiting for release. Let go once shutdown starts; don't keep
+  holding for a forced cutoff. Let shutdown finish before removing TF2.
 - Shut down during play or from Pause to return to **Pause** next boot.
   The game should wait there without advancing or opening audio. Choose
   **Resume** when ready. **Quit Game** returns to the library; shutting
@@ -158,7 +158,15 @@ Resume opened audio and gameplay reached 58 fps. With the unmodified
 Handheld build (`1ed0db9`), a BaseOS handoff showed Resume selected on
 the active framebuffer page. Closing again from Pause preserved the
 automatic state byte for byte. A mismatched hint returned to the library
-without renewing the marker. These aren't physical Power or cold-boot tests.
+without renewing the marker. These were warm handoffs, not cold boots.
+
+In a separate physical test with the original release-triggered supervisor
+(`05952a7`), a 1.59 s Power hold during Pulse was followed by USB disconnect.
+On the next boot the kernel boot ID changed, the marker was consumed,
+and the active framebuffer page showed Pause with Resume selected. After
+a minute, the PCM was still closed and the log showed neither audio open
+nor a first gameplay frame. The 1.62 s reported by BaseOS was to frontend
+handoff, not to visible Pause.
 
 ## Live trial on 1.7.2
 

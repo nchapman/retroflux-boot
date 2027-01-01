@@ -474,10 +474,13 @@ independent emergency protection are established.
 
 On the dedicated V card, `RETROFLUX_STANDALONE=1` requires `listen` and
 `RETROFLUX_TRIAL_POWER=suspend`. Handheld inherits the standalone flag.
-Only while awake and listening, releasing Power after 1.2–3 seconds sends
-`close` with the current live ticket instead of `doze`. Both edges must
-be fresh (at most 600 ms queued); a repeat never starts a gesture. Tap
-for sleep or wake as before. Don't keep holding for hardware cutoff.
+Only while awake and listening, holding Power for 1.2 seconds sends
+`close` with the current live ticket instead of `doze`. A fresh down
+(at most 600 ms queued) arms a monotonic deadline. Drain queued edges
+before checking that Power is still down at expiry. A fresh release
+at or after the threshold also counts if it races the timer. Neither
+release nor auto-repeat is required. Tap for sleep or wake as before.
+Don't keep holding for hardware cutoff.
 
 Normal shutdown asks the host to close via the existing game teardown
 path, report failures and return through the launcher. The supervisor
