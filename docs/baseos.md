@@ -92,11 +92,12 @@ Roms/  Bios/  Saves/               outside the payload swap
 ## Live trial on 1.7.2
 
 **Development only.** One RG40XX V, BaseOS 1.7.2 already running with ADB,
-TF2 a dedicated empty FAT32 card. No reboot, OS installation or cold-start
+TF2 a dedicated FAT32 test card. No reboot, OS installation or cold-start
 measurement. The [launcher](../platforms/anbernic/baseos-trial.sh) and
 [session setup](../platforms/anbernic/baseos-session.sh) exercise only the
 first part of the design above. They neither update nor power off the device.
-Do not use the hard-deadline supervisor with real games or saves.
+Keep real game libraries off this card. Use only backed-up Pulse progress
+for the [persistent trial](#keep-pulse-progress-on-tf2).
 
 ### Host staging
 
@@ -148,10 +149,10 @@ stage; don't deploy a partial tree or reuse its path.
 - The launcher moves itself to `used.sh` in the trial directory **before**
   launching, consumes the request once and runs with a clean environment
   and a private tmpfs over `/data`. This is isolation from accidental writes,
-  not a sandbox for untrusted code. HOME, temporary files, caches, test ROM,
-  frontend preferences and saves are disposable RAM files. Only `listen`
-  persists a confirmed speaker setting on TF2. No readiness marker from
-  an automated probe counts as a library launch.
+  not a sandbox for untrusted code. HOME, temporary files and caches stay
+  in RAM. By default so do the test ROM, frontend preferences and saves.
+  Only `listen` can persist a confirmed speaker setting. No readiness marker
+  from an automated probe counts as a library launch.
 - [The Rust supervisor](../session/src/main.rs) runs one fixed child. Probe
   deadline: 30 s. Library deadline: 90 s. Timeout (124) and interruption
   kill and reap the frontend; supervisor death also kills it. These are
@@ -160,6 +161,50 @@ stage; don't deploy a partial tree or reuse its path.
   can instead appear in `/tmp/generic.log`. Verify no launcher or process
   remains, PCM closed and mixer restored before clearing trial artifacts or
   arming another request. Init returns to the missing-frontend splash.
+
+### Keep Pulse progress on TF2
+
+For an attended `library` or `listen` session with `live` or `suspend` Power,
+put exactly `tf2` followed by LF in **`/tmp/retroflux-trial/storage`** before
+arming. Omit that file for disposable testing. Probes, timed sessions,
+malformed storage requests and nested mounts are refused with this opt-in.
+This doesn't install a boot hook. Arm each new session separately.
+
+Prepare the dedicated card **once**, outside the trial payload. The only
+game should be `ROMs/pulse/Pulse.pulse` (one zero byte). The launcher won't
+create or overwrite it. To keep an existing trial, first stop play cleanly,
+back up its RAM `card/` including hidden files and verify the copy. Import
+only into empty destinations, never over newer progress. Handheld keys the
+library cursor and zoom filenames by the canonical ROMs path, so moving
+from RAM changes those keys.
+
+Handheld uses `RETROFLUX_STORAGE=/mnt/sdcard` directly in the private mount
+namespace. There's no copy-back or restore from a snapshot on launch:
+
+- `Saves/Retroflux/`: battery saves under `Saves/`, auto and manual slots
+  under `States/`, game settings and save metadata under `.retroflux/`.
+- `.userdata/anbernic/Retroflux/`: navigation and appearance preferences.
+- `ES-DE/gamelists/`: play counts, time and favorites.
+- `.retroflux/rg40xxv-play-speaker-v1`: confirmed speaker changes on exit,
+  separate from the timed sound test. First start is 6/30. Restore quieter
+  steps including mute, cap higher saved settings at 6/30 and start muted
+  on invalid records. Volume buttons still cover the full range.
+
+Exit a game normally to publish its auto state. A sleep checkpoint flushes
+battery saves, **not** a new auto state. The launcher requests a TF2-only
+filesystem sync after the child stops, even on failure. That can't recover
+unwritten changes from a crash, card removal or sudden loss of power.
+Don't remove or export the card while running.
+
+**V check, BaseOS 1.7.2:** Four muted, instrumented runs with separate
+RAM homes exited 0. The first saved slot 0. The second returned to the
+selected game, auto-resumed and loaded slot 0. With the auto state moved
+aside, the third restored the previous SRAM byte (224) and saved 110% UI
+zoom. The fourth read back 110% and the new SRAM byte (149). Play count
+advanced from one to four. The first run logged one audio underrun; none
+of the four logged an xrun. After setting the test data aside, the normal
+build reached the library with the imported files verified unchanged.
+These are process restarts, not a power-cycle test.
 
 ### Simulate power without sleeping
 
@@ -244,7 +289,8 @@ These runs don't verify a human button cycle or audible output.
 For an attended session put `live` in the same RAM power file. Use
 `listen` for the built-in speaker or `library` for silence. Keep headphones
 and HDMI disconnected throughout. Live listening starts low (6 of 30),
-allows normal volume adjustments and leaves the saved preference alone.
+allows normal volume adjustments and leaves the saved preference alone
+unless [TF2 play](#keep-pulse-progress-on-tf2) was requested.
 The simulated and one-cycle trials still require mute.
 
 Tap Power to pause and blank the LCD; tap again to wake. There is no
@@ -262,7 +308,8 @@ battery, a known wake path and nobody else handling Power. Use the same
 interactive setup, but explicitly request `suspend` (one line, LF terminated)
 in the RAM power file **instead of** `live`. This is not enabled on boot or
 by any menu setting. There is no idle timer, alarm or automatic retry.
-Keep the speaker and display connections unchanged. Use disposable saves.
+Keep the speaker and display connections unchanged. Use disposable or
+backed-up Pulse saves.
 
 - Tap and release normally. A second tap during the five-second grace period
   still cancels sleep and returns to the previous play/pause state.
@@ -395,7 +442,7 @@ unchanged. Audible response, physical keys and headphones remain untested.
 
 ### Attended speaker trial
 
-Choose `listen` only with someone present and headphones and HDMI unplugged
+For the timed trial, choose `listen` only with someone present and headphones and HDMI unplugged
 throughout. Check the level in **Device** before launching Pulse. The first
 session starts at **0%**; later sessions restore the previous setting.
 Tap **Volume −/+** in the library, in a game or on pause. Only the game PCM
@@ -421,7 +468,7 @@ change. Check the level before resuming after a failed save.
 generates opposite channels. The first attended run was silent despite
 485,376 frames played. Sending left to both outputs made the tone audible
 and the physical keys worked, but the old quarter-scale, five-step trial
-was very quiet. Keep this channel override specific to the disposable
+was very quiet. Keep this channel override specific to the
 Pulse library, never normal games. Offline ALSA file captures confirmed
 48,000 frames of distinct stereo samples at unity before the override and
 two copies of left afterward. This doesn't establish the V's wiring.

@@ -64,14 +64,24 @@ if [ "$1" = restore-panel ]; then
     rm "$HOME/panel-lease"
     exit 0
 fi
-[ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
+if [ -e "$HOME/storage" ]; then
+    [ "$RETROFLUX_STORAGE" = /mnt/sdcard ]
+    [ ! -e "$HOME/card" ]
+    grep -qx progress "$RETROFLUX_STORAGE/Saves/Retroflux/keep"
+else
+    [ "$RETROFLUX_STORAGE" = /tmp/retroflux-trial/card ]
+fi
 read -r request <"$HOME/request"
 if [ -e "$HOME/power" ]; then
     read -r expected <"$HOME/power"
     [ "$RETROFLUX_TRIAL_POWER" = "$expected" ] || exit 1
     if [ "$request" = listen ]; then
         case $expected in live|suspend) ;; *) exit 1 ;; esac
-        printf '\006\371' | cmp - "$HOME/speaker.saved"
+        if [ -f /record/quiet ]; then
+            cmp /record/quiet "$HOME/speaker.limited"
+        else
+            printf '\006\371' | cmp - "$HOME/speaker.saved"
+        fi
         printf '\010\367' >"$HOME/speaker.changed"
     fi
 else
@@ -131,6 +141,16 @@ EOF
 	chmod +x "$fixture/bin/"* "$trial/retroflux-device-session"
 }
 
+baseos_card() {
+	baseos_fixture "$1"
+	echo library >"$ram/request"
+	echo live >"$ram/power"
+	echo tf2 >"$ram/storage"
+	mkdir -p "$card/ROMs/pulse" "$card/Saves/Retroflux"
+	printf '\000' >"$card/ROMs/pulse/Pulse.pulse"
+	echo progress >"$card/Saves/Retroflux/keep"
+}
+
 baseos_tests() {
 	local trial ram fault rc
 	baseos_fixture 'one shot'
@@ -154,6 +174,58 @@ baseos_tests() {
 	before 'lineout volume 0' 'session library'
 	before 'session library' 'lineout volume 31'
 	[[ ! -e $fixture/record/lowered ]] || fail 'gain not restored'
+
+	baseos_card 'persistent library uses prepared TF2 directly'
+	boot || fail 'persistent library failed'
+	before 'session library' 'sync -f .'
+	grep -qx progress "$card/Saves/Retroflux/keep" || fail 'lost existing save'
+
+	baseos_card 'persistent speaker preference survives a new launch'
+	echo listen >"$ram/request"
+	echo suspend >"$ram/power"
+	printf '\003\374' >"$fixture/record/quiet"
+	cp "$fixture/record/quiet" "$trial/../rg40xxv-play-speaker-v1"
+	boot || fail 'persistent listening failed'
+	before 'lineout volume 31' 'sync -f .'
+	printf '\010\367' | cmp - "$trial/../rg40xxv-play-speaker-v1" || fail 'lost change'
+	[[ ! -e $trial/../rg40xxv-speaker-v1 ]] || fail 'changed diagnostic level'
+
+	baseos_card 'persistent crash still flushes TF2'
+	touch "$fixture/record/crash"
+	rc=0
+	boot || rc=$?
+	[[ $rc == 139 ]] || fail 'lost persistent crash'
+	before 'lineout volume 31' 'sync -f .'
+
+	baseos_card 'TF2 flush failure'
+	printf '#!/bin/sh\nexit 1\n' >"$fixture/bin/sync"
+	chmod +x "$fixture/bin/sync"
+	if boot; then fail 'ignored sync failure'; fi
+	called 'session library'
+	grep -q 'TF2 sync failed' "$ram/log" || fail 'no sync diagnostic'
+
+	for fault in bounded simulation probe malformed truncated padded nested missing changed extra-game fallback; do
+		baseos_card "refuse persistent $fault"
+		case $fault in
+		bounded) rm "$ram/power" ;;
+		simulation) echo hold:1 >"$ram/power" ;;
+		probe) echo probe >"$ram/request" ;;
+		malformed) printf 'tf2\nextra\n' >"$ram/storage" ;;
+		truncated) printf tf2 >"$ram/storage" ;;
+		padded) echo 'live ' >"$ram/power" ;;
+		extra-game) touch "$card/ROMs/pulse/Other.pulse" ;;
+		nested) echo '/dev/mmcblk0p6 /mnt/sdcard/Saves ext4 rw 0 0' >>"$fixture/proc/mounts" ;;
+		missing) rm "$card/ROMs/pulse/Pulse.pulse" ;;
+		changed) echo other >"$card/ROMs/pulse/Pulse.pulse" ;;
+		fallback) echo '/dev/mmcblk0p7 /mnt/sdcard vfat rw,noatime 0 0' >"$fixture/proc/mounts" ;;
+		esac
+		if boot; then fail 'unsafe persistent launch'; fi
+		absent session
+		absent 'mixer '
+		grep -qx progress "$card/Saves/Retroflux/keep" || fail 'modified existing save'
+		if [[ $fault == missing ]]; then [[ ! -e $card/ROMs/pulse/Pulse.pulse ]] || fail 'seeded card'; fi
+		if [[ $fault == changed ]]; then grep -qx other "$card/ROMs/pulse/Pulse.pulse" || fail 'replaced game'; fi
+	done
 
 	baseos_fixture 'opt-in idle simulation'
 	echo library >"$ram/request"

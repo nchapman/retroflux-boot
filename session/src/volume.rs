@@ -109,11 +109,17 @@ pub fn baseos(playback: Playback) -> Option<Lease<Adjustment>> {
 // Two bytes in the versioned preference: step and its complement. Don't
 // promote a truncated, corrupt or old trial value to a loud startup level.
 fn saved_level(ram: &Path) -> Option<u8> {
-    let record = std::fs::read(ram.join("speaker.saved")).ok()?;
+    let limited = ram.join("speaker.limited");
+    let (path, ceiling) = if limited.try_exists().ok()? {
+        (limited, 6)
+    } else {
+        (ram.join("speaker.saved"), Playback::Speaker.max())
+    };
+    let record = std::fs::read(path).ok()?;
     let [level, check] = record.as_slice() else {
         return None;
     };
-    (*level <= Playback::Speaker.max() && *check == !*level).then_some(*level)
+    (*level <= Playback::Speaker.max() && *check == !*level).then_some((*level).min(ceiling))
 }
 
 fn remember(ram: &Path, level: u8) -> std::io::Result<()> {

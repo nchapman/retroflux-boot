@@ -194,6 +194,35 @@ fn restores_before_launch_and_remembers_only_confirmed_changes_including_zero() 
 }
 
 #[test]
+fn limited_start_preserves_mute_and_quiet_steps_but_never_starts_above_six() {
+    with_ram(|ram| {
+        let saved = ram.join("speaker.limited");
+        for (record, level) in [
+            ([0, 255], 0),
+            ([3, !3u8], 3),
+            ([30, !30u8], 6),
+            ([31, !31u8], 0),
+            ([30, 0], 0),
+        ] {
+            std::fs::write(&saved, record).unwrap();
+            let mixer = Rc::new(Fake::default());
+            let lease = Lease::acquire(provider(
+                Box::new(mixer.clone()),
+                Playback::Speaker,
+                Some(ram.to_owned()),
+            ))
+            .unwrap();
+            assert_eq!(mixer.gain.get(), Playback::Speaker.gain(level));
+            let mut adjust = lease.controller(42);
+            assert_eq!(
+                adjust(Some(level + 1)),
+                Some(Playback::Speaker.reading(level + 1))
+            );
+        }
+    });
+}
+
+#[test]
 fn staging_failure_keeps_readback_but_invalidates_the_previous_louder_step() {
     with_ram(|ram| {
         let mixer = Rc::new(Fake::default());

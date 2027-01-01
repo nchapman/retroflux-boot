@@ -5,6 +5,7 @@ set -eu
 [ "$(pwd -P)" = /mnt/sdcard/.retroflux/baseos-trial ] || exit 1
 tf2() {
 	[ "$(grep -c ' /mnt/sdcard ' /proc/mounts)" = 1 ] &&
+		[ "$(grep -c ' /mnt/sdcard/' /proc/mounts)" = 0 ] &&
 		grep -q '^/dev/mmcblk1p1 /mnt/sdcard vfat rw,' /proc/mounts &&
 		[ ! -e /run/baseos-shutting-down ] && [ ! -s /run/usb-storage-device ]
 }
@@ -24,17 +25,39 @@ interactive=0
 if [ -e "$ram/power" ]; then
 	read -r RETROFLUX_TRIAL_POWER <"$ram/power" || exit 1
 	case "$mode:$RETROFLUX_TRIAL_POWER" in
-	library:suspend | listen:suspend)
-		# Never promote a truncated, padded or multi-line request to real sleep.
-		printf 'suspend\n' | cmp - "$ram/power" || exit 1
+	library:suspend | listen:suspend | library:live | listen:live)
+		# Never promote a padded or multi-line request to real sleep or storage.
+		printf '%s\n' "$RETROFLUX_TRIAL_POWER" | cmp - "$ram/power" || exit 1
 		interactive=1
 		;;
-	library:live | listen:live) interactive=1 ;;
 	library:*) ;;
 	*) exit 1 ;;
 	esac
 	export RETROFLUX_TRIAL_POWER
 fi
+
+# Timed trials and probes must never see persistent progress. A private
+# mount namespace keeps the verified TF2 mount stable for the whole session.
+persistent=0
+RETROFLUX_STORAGE=$ram/card
+preference=../rg40xxv-speaker-v1
+if [ -e "$ram/storage" ]; then
+	[ "$interactive" = 1 ] && [ -f "$ram/storage" ] || exit 1
+	printf 'tf2\n' | cmp - "$ram/storage" || exit 1
+	persistent=1
+	RETROFLUX_STORAGE=/mnt/sdcard
+	preference=../rg40xxv-play-speaker-v1
+	# Only accept a prepared Pulse card. Never seed or replace a game here.
+	[ "$RETROFLUX_STORAGE" -ef ../.. ] || exit 1
+	set -- ../../ROMs/* ../../ROMs/pulse/*
+	[ "$#" = 2 ] && [ -f ../../ROMs/pulse/Pulse.pulse ] || exit 1
+	printf '\000' | cmp - ../../ROMs/pulse/Pulse.pulse || exit 1
+else
+	mkdir "$ram/card"
+	mkdir -p "$ram/card/ROMs/pulse"
+	printf '\000' >"$ram/card/ROMs/pulse/Pulse.pulse"
+fi
+export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE
 
 # Never open the firmware's default PCM: its hooks turn the speaker on at
 # full digital gain. Accept only an idle, known codec without headphones.
@@ -62,15 +85,17 @@ idle && baseline || exit 1
 level=0
 speaker=0
 scale=0.0
-preference=../rg40xxv-speaker-v1
 case $mode in
 listen)
 	speaker=1
 	scale=1.0
 	# Empty means unchanged. The supervisor removes it on staging failure.
 	: >"$ram/speaker.changed"
-	if [ "$interactive" = 1 ]; then
-		# Start at step 6/30, never inherit a possibly loud setting.
+	if [ "$persistent" = 1 ] && [ -f "$preference" ]; then
+		# Preserve quieter settings but cap the restored step at 6/30.
+		dd if="$preference" of="$ram/speaker.limited" bs=1 count=3 2>/dev/null
+	elif [ "$interactive" = 1 ]; then
+		# First play or disposable trial: start at step 6/30.
 		printf '\006\371' >"$ram/speaker.saved"
 	elif [ -f "$preference" ]; then
 		# Bound even a damaged preference. The supervisor validates the record.
@@ -118,17 +143,11 @@ pcm.!default {
 }
 EOF
 
-# Give even the interactive path a disposable library, never personal saves.
-mkdir "$ram/card"
-mkdir -p "$ram/card/ROMs/pulse"
-# Pulse expects one binary starting column (0..15), not a text placeholder.
-printf '\000' >"$ram/card/ROMs/pulse/Pulse.pulse"
-# Only the disposable Pulse library needs this exception to stereo. Pulse
+# Only the Pulse library needs this exception to stereo. Pulse
 # deliberately generates opposing channels that disappear on the V speaker.
 if [ "$mode" = listen ]; then
 	echo 'pcm.default.!ttable { 0.0 1.0 0.1 1.0 }' >>"$ram/alsa.conf"
 fi
-export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE="$ram/card"
 # Prefer hardware Vulkan with GLES fallback. Avoid blocking play on Reveal redraws.
 export RETROFLUX_RENDERER=vulkan RETROFLUX_GAME_TRANSITION=instant
 export RETROFLUX_READY="$ram/ready" RETROFLUX_LAUNCH_LOG=1
@@ -160,8 +179,13 @@ finish() {
 		echo 'Retroflux: panel restoration failed' >&2
 		status=1
 	fi
-	if [ "$mode" = listen ] && [ "$interactive" = 0 ] && ! save_volume; then
+	if [ "$mode" = listen ] && { [ "$interactive" = 0 ] || [ "$persistent" = 1 ]; } && ! save_volume; then
 		echo 'Retroflux: speaker preference not saved' >&2
+		status=1
+	fi
+	# Include buffered history and preferences, even after a child failure.
+	if [ "$persistent" = 1 ] && ! { tf2 && sync -f .; }; then
+		echo 'Retroflux: TF2 sync failed' >&2
 		status=1
 	fi
 	exit "$status"

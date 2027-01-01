@@ -436,8 +436,9 @@ vendor dependency for desktop or mobile.
    binary: the firmware requires versioned ALSA imports for audio.
 2. The [live BaseOS trial](docs/baseos.md#live-trial-on-172) stages Handheld,
    the matching Pulse core, SDL2 and a bounded supervisor with
-   `tools/baseos-trial.sh`. This is a disposable diagnostic, not an update
-   package. The existing stock packager doesn't copy `Cores/`.
+   `tools/baseos-trial.sh`. Storage defaults to RAM; attended sessions can
+   [keep Pulse progress on TF2](docs/baseos.md#keep-pulse-progress-on-tf2).
+   This isn't an update package. The stock packager doesn't copy `Cores/`.
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.
