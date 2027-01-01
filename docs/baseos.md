@@ -33,6 +33,21 @@ reports V results including GLES, input, audio, Wi-Fi association and suspend
 with other frontends. It doesn't establish Retroflux compatibility, Vulkan
 presentation on the V, Bluetooth playback or support for every H700 model.
 
+## Card ownership
+
+**BaseOS owns TF1. Retroflux uses verified TF2 or RAM.** The goal is to
+leave the BaseOS installation unmodified, not to keep TF1 write counters
+at zero. Never install Retroflux files or hooks on TF1, patch the OS or
+redirect Retroflux data there if TF2 is missing. Check the device mounted
+at `/mnt/sdcard`: BaseOS can mount a TF1 partition at that same path.
+
+BaseOS may write its own files and filesystem metadata during normal
+operation, including boot, reboot and shutdown. For example, its
+[shutdown helper](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/overlay/usr/share/baseos/power-quiesce.sh)
+refreshes `/data/random-seed` on TF1 when `/data` is writable. That's expected.
+Use the native BaseOS shutdown and reboot paths; don't bypass their storage
+protections to prevent those writes.
+
 ## Handoff and recovery
 
 Both the [normal C path](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/src/init/frontend.h)
@@ -120,9 +135,8 @@ stage; don't deploy a partial tree or reuse its path.
   Require `/dev/mmcblk1p1` at `/mnt/sdcard`, RAM at `/tmp`, idle audio, no
   headphones/HDMI, no maintenance, migration, startup sound, pending update,
   installer, existing frontend or prior trial. Never use the TF1 fallback.
-  The test used an already initialized system with unchanged TF1 block
-  write and sector counters across the trials. This isn't a guarantee
-  about BaseOS's own writes on boot.
+  Unchanged TF1 write counters in the results below are observations
+  from individual trials, not a pass condition.
 - The staged `trial/` corresponds to `.retroflux/baseos-trial/` on TF2.
   Verify all copies before arming. The request is one newline-terminated
   word in a fresh `/tmp/retroflux-trial/request`: `probe` (muted Pulse),
@@ -284,11 +298,6 @@ and keep it unplugged through wake. The RAM log samples uptime, USB state,
 percentage and the reported charge counter around the request. Use the
 kernel log for time asleep. Discard powered or interrupted runs; a short
 run with no visible gauge change is not evidence of zero drain.
-
-BaseOS 1.7.2's normal [quiesce helper](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/overlay/usr/share/baseos/power-quiesce.sh)
-refreshes `/data/random-seed` when `/data` is writable. On this V that is
-TF1, not the games card. Test orderly game exit separately; do not use
-forced poweroff or bypass storage protections to avoid this write.
 
 ### Battery status
 

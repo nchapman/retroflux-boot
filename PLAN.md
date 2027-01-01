@@ -35,6 +35,8 @@ prerequisites and updates the payload. The runtime supervises one frontend,
 not one process per game. Shell resolves the trial and requests shutdown
 after the session stops. BaseOS owns OS updates, mounting and final hardware
 shutdown. Its init respawns a returning launcher; guard against relaunch loops.
+[Card ownership](docs/baseos.md#card-ownership) is separate: keep Retroflux on
+verified TF2 or in RAM. Leave TF1 to BaseOS, including its normal writes.
 
 **Existing stock paths:**
 

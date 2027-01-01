@@ -17,4 +17,5 @@ Read `PLAN.md` for the firmware contracts and open hardware questions. The sibli
 
 - Never execute device scripts on the host, even for debugging. Use `tests/run-boot.sh` inside its mandatory Bubblewrap sandbox. Never fall back to PATH stubs alone, elevate privileges, or change host services to make a test pass.
 - Use temporary trees for deploy tests. Do not write real cards, modify boot partitions or launch a desktop UI without explicit permission.
+- [BaseOS storage](docs/baseos.md#card-ownership): Retroflux writes only to verified TF2 or RAM. Do not modify the BaseOS installation on TF1. BaseOS may write to its own card during normal operation, including boot, reboot and shutdown.
 - Keep archives, SDKs and generated binaries out of Git. Do not claim hardware support based on host tests.
