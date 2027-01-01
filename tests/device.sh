@@ -132,9 +132,9 @@ EOF
 
 bluetooth_session() {
 	local entry root apps
-	mkdir -p "$work/frontends/"{brick,rg40xxv}
+	mkdir -p "$work/frontends/"{brick,alsa}
 	cp "$work/retroflux-handheld" "$work/frontends/brick/"
-	cp "$work/retroflux-handheld" "$work/frontends/rg40xxv/"
+	cp "$work/retroflux-handheld" "$work/frontends/alsa/"
 	cp "$fixture/retroflux-bt" "$work/shui" "$work/dist/"
 	apps=$(tools/bluetooth-apps.sh "$work/frontends" "$work/dist")
 	if [[ $device == brick ]]; then
@@ -145,6 +145,7 @@ bluetooth_session() {
 		entry=/mnt/mmc/Roms/APPS/Retroflux.sh
 		root=$fixture/mnt/mmc/.retroflux/rg40xxv-trial
 		cp -R "$apps/rg40xxv/." "$fixture/mnt/mmc/"
+		cmp platforms/anbernic/rg40xxv.json "$root/profile.json"
 	fi
 	cat >"$bin/bluealsa" <<'EOF'
 #!/bin/sh

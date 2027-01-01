@@ -574,6 +574,7 @@ EOF
 	local helper=$fixture/mnt/mod/ctrl/volumeCtrl.dge
 	mkdir -p "$trial" "${board%/*}" "${helper%/*}" "$fixture${entry%/*}"
 	cp platforms/anbernic/Retroflux.sh "$fixture$entry"
+	cp platforms/anbernic/rg40xxv.json "$trial/profile.json"
 	cat >"$helper" <<'EOF'
 #!/bin/sh
 trap 'echo helper-stopped >>/record/calls; exit 0' TERM
@@ -584,6 +585,7 @@ EOF
 #!/bin/sh
 set -eu
 [ "$*" = --device ] && [ "$RETROFLUX_DEVICE" = rg40xxv ] || exit 2
+[ "$RETROFLUX_PROFILE" = "$(cat profile.json)" ] || exit 2
 [ "$LD_LIBRARY_PATH" = /usr/lib ] && [ "$RETROFLUX_STORAGE" = "$PWD" ] || exit 3
 [ -d Roms ] && [ ! -e "$RETROFLUX_READY" ] || exit 4
 # Wait for the concurrent helper to install its TERM handler.

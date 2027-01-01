@@ -149,29 +149,59 @@ Freedreno and Radeon, not Mali. Keep GLES for the V. Unlike the
 [Brick](brick.md#vulkan-device-creation-no-presentation), successful Vulkan
 initialization here doesn't establish a hardware path.
 
+## Build Handheld for the RG40XX V
+
+The V has a 640×480 display and uses the same SDL host as the Brick, but
+needs versioned ALSA imports. The Brick binary can call legacy channel
+queries that leave the channel count unset. Use the `alsa` build for both
+stock Apps and the [BaseOS trial](baseos.md#host-staging).
+
+In the Handheld checkout, follow the SDK prerequisites in `docs/handheld.md`.
+From a trusted stock RG40XX V image (tested with the Ubuntu 22.04 runtime),
+copy these AArch64 files from `/usr/lib/aarch64-linux-gnu/`, following
+symlinks, into `target/alsa/runtime/` under the names shown:
+
+```text
+ld-linux-aarch64.so.1  libasound.so.2  libc.so.6  libdl.so.2
+libgcc_s.so.1          libm.so.6       libpthread.so.0
+```
+
+Run `mise run handheld:build -- alsa`. To reuse the previous trusted V
+runtime in place, run this instead from the Handheld checkout:
+
+```sh
+RETROFLUX_ALSA_RUNTIME="$PWD/target/rg40xxv/runtime" mise run handheld:build -- alsa
+```
+
+Keep the runtime files local, out of Git and off the card. The device
+provides them. Use `target/alsa/retroflux-handheld` and its sibling `Cores/`
+with the V launcher, which supplies the direct Linux launch settings.
+
 ## Attended Apps trial (not a boot package)
 
 **Exit with MENU at the library root.** Power shut down the handheld during
 an app session. Don't rely on it for suspend or on the trial timeout for
 saving progress.
 
-The [trial launcher](../platforms/anbernic/Retroflux.sh) uses the same SDL
-host as the Brick but requires a different ALSA link. Follow the RG40XX V
-runtime instructions in the sibling checkout's `docs/handheld.md`, then run
-`mise run handheld:build -- rg40xxv` there. Install these files on TF1:
+For the [trial launcher](../platforms/anbernic/Retroflux.sh), set
+`RETROFLUX_HANDHELD_CORES` to a trusted directory containing the AArch64
+`retroflux_gb_libretro.so` before [building Handheld](#build-handheld-for-the-rg40xx-v).
+Install these files on TF1 (build paths relative to the Handheld checkout):
 
 | Source | Destination relative to `/mnt/mmc` |
 | --- | --- |
-| `../retroflux/target/rg40xxv/retroflux-handheld` | `.retroflux/rg40xxv-trial/retroflux-handheld` |
+| `target/alsa/retroflux-handheld` | `.retroflux/rg40xxv-trial/retroflux-handheld` |
+| `target/alsa/Cores/` | `.retroflux/rg40xxv-trial/Cores/` |
 | Your Game Boy sample (not included) | `.retroflux/rg40xxv-trial/Roms/Tobu Tobu Girl.gb` |
+| [Boot profile](../platforms/anbernic/rg40xxv.json) | `.retroflux/rg40xxv-trial/profile.json` |
 | `platforms/anbernic/Retroflux.sh` | `Roms/APPS/Retroflux.sh` |
 
 For a fresh trial, use an empty directory and install the menu entry last.
-For an existing trial, update the executable and launcher together. The new
+For an existing trial, update the executable, cores, profile and launcher together. The new
 launcher expects `retroflux-handheld`. Keep the trial's saves and library.
 
 No `dmenu.bin`, update archive or extra libraries are needed. The trial uses its own `Roms`,
-`.userdata` and `Saves` under that directory. The built-in Game Boy core
+`.userdata` and `Saves` under that directory. The staged Game Boy core
 runs `.gb` and `.gbc` files directly. The sample filename is an example;
 the launcher doesn't add games. Start with the volume low. Each launch has a
 three-minute timeout in case input fails. The launcher records `session.log`

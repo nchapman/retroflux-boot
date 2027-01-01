@@ -196,8 +196,18 @@ for the [persistent trial](#keep-pulse-progress-on-tf2).
 
 ### Host staging
 
-Build Handheld separately on `handheld/baseos` using the V
-runtime libraries for linking and `mise run handheld:build -- rg40xxv`.
+Build Handheld separately on `handheld/baseos`. Prepare the
+[trusted V runtime](rg40xxv.md#build-handheld-for-the-rg40xx-v) in the
+Handheld checkout and run `mise run handheld:build -- alsa` there. Use the
+versioned ALSA build, not the Brick binary. The runtime stays on the host.
+Staging includes the [V profile](../platforms/anbernic/rg40xxv.json) as
+`profile.json`. Install the profile, session script, supervisor and Handheld
+together. The launcher exports the JSON as `RETROFLUX_PROFILE`. It keeps
+the existing `.userdata/anbernic/Retroflux` preferences and shared saves.
+The built-in pad must match the observed SDL layout exactly (17 buttons,
+four axes and one hat). SDL enumerates Menu at 8 and Volume −/+ at 15/16.
+A missing profile stops startup before mixer changes.
+
 The trial sets `RETROFLUX_RENDERER=vulkan` (hardware Vulkan first, GLES
 fallback) and `RETROFLUX_GAME_TRANSITION=instant` for both the library and
 Pulse. Older builds ignore the transition setting. This is a session default,
@@ -205,8 +215,9 @@ not a lock: change it in App Settings → Display → Game Transition. Cores can
 still request another graphics API.
 
 Use the [CI-pinned sibling](../.github/workflows/check.yml) for the boot workspace's
-shui dependency, **not** the newer Handheld checkout. With the V build
-directory in `PAYLOAD` and the pinned toolchain sysroot in `SYSROOT`:
+shui dependency, **not** the newer Handheld checkout. From the boot checkout,
+set `PAYLOAD` to the Handheld checkout's `target/alsa` directory and
+`SYSROOT` to the pinned toolchain sysroot:
 
 ```sh
 mise run session:build

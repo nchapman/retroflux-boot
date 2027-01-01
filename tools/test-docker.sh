@@ -24,6 +24,7 @@ fs=$context/rootfs
 mkdir -p "$fs/bin" "$fs/sdk"
 cp tests/docker/Dockerfile "$context/"
 cp tests/docker/run.sh "$fs/test.sh"
+cp platforms/anbernic/rg40xxv.json "$fs/profile.json"
 cp -L "$busybox" "$fs/bin/busybox"
 cp -L "$qemu" "$fs/bin/qemu-aarch64"
 for applet in sh cat unzip mkdir tar mv chmod; do

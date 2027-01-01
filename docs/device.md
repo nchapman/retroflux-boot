@@ -77,7 +77,8 @@ Wi-Fi off can disconnect SSH. Do not test writes remotely over that link.
 
 ## Bluetooth Apps trial
 
-Build `retroflux-handheld` for **each** model in the sibling repo. With the
+Build `retroflux-handheld` with both the `brick` and [versioned `alsa`](rg40xxv.md#build-handheld-for-the-rg40xx-v)
+variants in the sibling repo. With the
 [CI-pinned UI](../.github/workflows/check.yml) available to shui, run
 `mise run bluetooth:apps` here. The command prints a fresh directory under
 `dist/` with separate `brick/` and `rg40xxv/` trees. No card writes or boot

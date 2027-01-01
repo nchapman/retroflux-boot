@@ -7,6 +7,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 python3 - "$root" "$work" <<'PY'
 from pathlib import Path
+import json
 import resource
 import subprocess
 import sys
@@ -75,6 +76,7 @@ assert not dest.exists(), 'partial stage blocks retry'
 subprocess.run([tool, *args], check=True)
 expected = {
     'launch_frontend.sh': root / 'platforms/anbernic/baseos-trial.sh',
+    'trial/profile.json': root / 'platforms/anbernic/rg40xxv.json',
     'trial/session.sh': root / 'platforms/anbernic/baseos-session.sh',
     'trial/retroflux-handheld': frontend,
     'trial/Cores/retroflux_pulse_libretro.so': core,
@@ -85,7 +87,15 @@ assert {str(p.relative_to(dest)) for p in dest.rglob('*')} == {*expected, 'trial
 for name, src in expected.items():
     staged = dest / name
     assert not staged.is_symlink() and staged.read_bytes() == src.read_bytes()
-    if staged.parent in (dest, dest / 'trial'):
+    if staged.name == 'profile.json':
+        assert not staged.stat().st_mode & 0o111
+        assert json.loads(staged.read_bytes()) == {
+            'v': 1, 'device': 'rg40xxv', 'size': [640, 480], 'userdata': 'anbernic',
+            'pad': {'name': 'ANBERNIC-keys', 'axes': 4, 'hats': 1, 'dpad': 0,
+                    'buttons': ['A', 'B', 'Y', 'X', 'L', 'R', 'Select', 'Start', 'Menu',
+                                'L3', 'L2', 'R2', None, None, None, 'VolumeDown', 'VolumeUp']},
+        }
+    elif staged.parent in (dest, dest / 'trial'):
         assert staged.stat().st_mode & 0o111
 
 standalone = work / 'standalone stage'

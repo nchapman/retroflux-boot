@@ -159,7 +159,12 @@ run directly and return to their caller; participating Apps sessions use
 the same protocol without taking over delegated controls or shutdown.
 
 1. Keep the existing `--device` contract, including `RETROFLUX_DEVICE`,
-   `RETROFLUX_STORAGE` and optional `RETROFLUX_READY`. A proposed launcher
+   `RETROFLUX_STORAGE` and optional `RETROFLUX_READY`. Both V launchers also
+   export `RETROFLUX_PROFILE` from the [packaged JSON](../platforms/anbernic/rg40xxv.json):
+   version 1, matching device ID, panel extent, preferences namespace and
+   exact SDL pad layout. The array maps raw button indices to frontend
+   actions; null entries are unused. It grants no hardware access. Only Boot
+   knows which hardware requires these values. A proposed launcher
    hint `RETROFLUX_ON_EXIT=return|poweroff` tells the host what normal exit
    means **even when device integration is absent**. It grants no power
    authority. Shell still owns the actual outcome. Never infer mode from
@@ -264,7 +269,8 @@ or polling interval is needed.
 ### Brightness trial
 
 The interactive BaseOS launcher grants `RETROFLUX_SESSION_BRIGHTNESS=1`
-for the library. The standalone launcher extends it to play and Pause.
+for the library. The standalone supervisor grants `live` instead to extend
+brightness to play and Pause; standalone mode alone grants no control.
 Other physical Power trials reserve the panel for blanking.
 Battery and brightness workers serialize entire exchanges on the same
 stream. The [brightness transcript](../session/tests/fixtures/brightness-v1.jsonl)
@@ -524,7 +530,8 @@ the supervisor can send an immediate heartbeat with additive fields:
 {"v":1,"op":"heartbeat","id":1,"low_battery":5,"shutdown_pending":true}
 ```
 
-`low_battery` is an integer from 0 to 24. Remind after two minutes or
+`low_battery` is a percentage (0–100). This backend warns at 0–24.
+Remind after two minutes or
 upon escalation. Only a critical discharging reading with USB offline sets
 `shutdown_pending` to true. Use the usual same-ticket SDL acknowledgment;
 it confirms responsiveness, not that the user saw the warning. After each

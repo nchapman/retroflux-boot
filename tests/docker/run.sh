@@ -8,7 +8,7 @@ cd "$RETROFLUX_STORAGE"
 cat >/tmp/release.zip
 unzip -q /tmp/release.zip
 [ -s System/starts/retroflux.sh ] && [ ! -e trimui ] || exit 1
-mkdir -p "$RETROFLUX_SYSTEM" Roms
+mkdir -p "$RETROFLUX_SYSTEM" ROMs
 tar -xzf Retroflux.tar.gz -C "$RETROFLUX_SYSTEM"
 [ "$(cat "$RETROFLUX_SYSTEM/PLATFORM")" = tg5040 ]
 [ "$(cat "$RETROFLUX_SYSTEM/VERSION")" = dev ]
@@ -51,12 +51,14 @@ expect_launch_error() {
 	output=$(SDL_VIDEODRIVER=forced-invalid "$RETROFLUX_SYSTEM/launch.sh" 2>&1) || status=$?
 	# The host can log the chosen profile before reporting its failure.
 	case $output in
-	*"Error: \"$1\"") [ "$status" -eq 1 ] && [ ! -e "$RETROFLUX_READY" ] && return 0 ;;
+	*'Error: "'*"$1"'"') [ "$status" -eq 1 ] && [ ! -e "$RETROFLUX_READY" ] && return 0 ;;
 	esac
 	echo "Expected '$1' without a ready marker; got exit $status: $output" >&2
 	exit 1
 }
-RETROFLUX_DEVICE=wrong expect_launch_error '--device requires RETROFLUX_DEVICE=brick or rg40xxv'
+RETROFLUX_DEVICE=wrong expect_launch_error 'Missing or invalid RETROFLUX_PROFILE'
 expect_launch_error 'forced-invalid not available'
+RETROFLUX_PROFILE=$(cat /profile.json)
+export RETROFLUX_PROFILE
 RETROFLUX_DEVICE=rg40xxv expect_launch_error 'forced-invalid not available'
 echo 'Brick Docker test passed: BusyBox release extraction, ARM shui, frontend smoke and --device video failure'

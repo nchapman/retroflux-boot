@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "device": "rg40xxv",
+  "size": [640, 480],
+  "userdata": "anbernic",
+  "pad": {
+    "name": "ANBERNIC-keys",
+    "buttons": ["A", "B", "Y", "X", "L", "R", "Select", "Start", "Menu", "L3", "L2", "R2", null, null, null, "VolumeDown", "VolumeUp"],
+    "axes": 4,
+    "hats": 1,
+    "dpad": 0
+  }
+}

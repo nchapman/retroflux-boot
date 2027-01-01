@@ -11,6 +11,7 @@ baseos_fixture() {
 		"$fixture/proc/asound/card0/pcm0p/sub0"
 	cp platforms/anbernic/baseos-trial.sh "$fixture$entry"
 	cp platforms/anbernic/baseos-session.sh "$trial/session.sh"
+	cp platforms/anbernic/rg40xxv.json "$trial/profile.json"
 	touch "$trial"/{lib/libSDL2-2.0.so.0,Cores/retroflux_pulse_libretro.so,retroflux-handheld}
 	chmod +x "$trial/retroflux-handheld"
 	printf '%s\n' BASEOS=1 BASEOS_VERSION=1.7.2 BASEOS_TARGET=rg40xxv BASEOS_PANEL_ROTATION_CCW=0 >"$fixture/etc/baseos-release"
@@ -64,6 +65,7 @@ if [ "$1" = restore-panel ]; then
     rm "$HOME/panel-lease"
     exit 0
 fi
+[ "$RETROFLUX_PROFILE" = "$(cat profile.json)" ] || exit 1
 if [ -e "$HOME/storage" ]; then
     [ "$RETROFLUX_STORAGE" = /mnt/sdcard ]
     [ ! -e "$HOME/card" ]
@@ -557,7 +559,7 @@ baseos_tests() {
 	grep -q 'mixer restoration failed' "$ram/log" || fail 'no mixer diagnostic'
 	absent 'lineout volume 31'
 
-	for fault in fallback stacked shutdown storage unarmed wrong-model bad-request unshare missing-sdl headphones busy active; do
+	for fault in fallback stacked shutdown storage unarmed wrong-model bad-request unshare missing-profile missing-sdl headphones busy active; do
 		baseos_fixture "$fault"
 		case $fault in
 		fallback) echo '/dev/mmcblk0p7 /mnt/sdcard vfat rw,noatime 0 0' >"$fixture/proc/mounts" ;;
@@ -568,6 +570,7 @@ baseos_tests() {
 		wrong-model) echo BASEOS_TARGET=rg35xxplus >"$fixture/etc/baseos-release" ;;
 		bad-request) echo unknown >"$ram/request" ;;
 		unshare) touch "$fixture/record/fail-private" ;;
+		missing-profile) rm "$trial/profile.json" ;;
 		missing-sdl) rm "$trial/lib/libSDL2-2.0.so.0" ;;
 		headphones) echo HEADPHONE=1 >"$fixture/sys/class/switch/extcon0/state" ;;
 		busy) echo RUNNING >"$fixture/proc/asound/card0/pcm0p/sub0/status" ;;

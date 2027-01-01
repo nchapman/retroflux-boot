@@ -9,9 +9,16 @@ brick=$out/brick/Apps/Retroflux
 v=$out/rg40xxv/.retroflux/rg40xxv-trial
 mkdir -p "$brick/Roms" "$v/Roms" "$out/rg40xxv/Roms/APPS"
 for model in brick rg40xxv; do
-	if [ "$model" = brick ]; then app=$brick; else app=$v; fi
+	if [ "$model" = brick ]; then
+		app=$brick
+		abi=brick
+	else
+		app=$v
+		abi=alsa
+		cp platforms/anbernic/rg40xxv.json "$app/profile.json"
+	fi
 	cp "$build/retroflux-device-$model" "$app/retroflux-device"
-	cp "$build/shui" "$build/retroflux-bt" payload/bluetooth.sh payload/bluealsa.conf "$frontends/$model/retroflux-handheld" "$app/"
+	cp "$build/shui" "$build/retroflux-bt" payload/bluetooth.sh payload/bluealsa.conf "$frontends/$abi/retroflux-handheld" "$app/"
 done
 cp platforms/trimui/Retroflux.sh "$brick/launch.sh"
 printf '%s\n' '{"label":"Retroflux","icon":"","launch":"launch.sh","description":"Retroflux Bluetooth trial"}' >"$brick/config.json"

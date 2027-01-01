@@ -4,6 +4,10 @@ set -eu
 [ "$(cat /mnt/vendor/oem/board.ini)" = RG40xxV ] || exit 1
 root=/mnt/mmc/.retroflux/rg40xxv-trial
 [ -x "$root/retroflux-handheld" ] || exit 1
+cd "$root"
+[ -s ./profile.json ] || exit 1
+RETROFLUX_PROFILE=$(cat ./profile.json) || exit 1
+export RETROFLUX_PROFILE
 exec >"$root/session.log" 2>&1
 printf 'Retroflux RG40XX V trial: %s\n' "$(date)"
 
@@ -16,7 +20,6 @@ if [ -x "$helper" ] && ! pidof volumeCtrl.dge >/dev/null; then
 	trap 'kill -TERM "$monitor" 2>/dev/null || :; wait "$monitor" 2>/dev/null || :' EXIT
 fi
 
-cd "$root"
 export RETROFLUX_DEVICE=rg40xxv RETROFLUX_SYSTEM="$root" RETROFLUX_STORAGE="$root"
 export RETROFLUX_READY="$root/ready" RETROFLUX_LAUNCH_LOG=1
 rm -f "$RETROFLUX_READY"

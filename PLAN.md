@@ -58,7 +58,7 @@ controls, sound, power handling or save integrity.
 | Session | What stock provides | What Retroflux Boot should own |
 | --- | --- | --- |
 | [Brick Apps](docs/brick.md#retroflux-under-stock-apps) | Power reached `mem` under `--local`. A separate fullscreen `--device` run played Pulse and returned to MainUI. | Inherit vendor input, `keymon`, settings and overlay. No second input or Power service. |
-| [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the RG-specific build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
+| [RG40XX V Apps](docs/rg40xxv.md#clock-launch-and-return) | Kernel controller; `.next` starts `mcuCtrl.dge`. The menu exits and its short-tap behavior is lost. | Keep the versioned ALSA build, 180 s trial limit and existing volume-helper guard. Clean up only our child. Never edit `.next` or restart the menu. |
 | [Brick boot](docs/brick.md#standalone-card-trials) | A one-shot hook ran the frontend with stock helpers and matched stock audio settings on 1.1.1. | The packaged hook still handles only the virtual controller. Resolve §10 before shipping. |
 | [Mini Plus stock Apps](docs/miyoo.md#next-target-stock-apps-on-the-mini-plus) | Firmware has a post-menu command path with stock keymon and audio setup. Not tested under the native menu. | First choice: observe an ordinary Apps launch, then reuse native SDL and MI_GFX. No replacement helpers or startup hook. |
 | [Miyoo boot](docs/miyoo.md) | Observed Mini Plus firmware calling Onion’s `runtime.sh`, before stock UI setup. The Mini and standalone sessions remain unverified. | Simulate the runtime on an empty fixture. No installer, stock fallback, shui or update trials. |
@@ -428,11 +428,13 @@ an inherited connection; it doesn't launch a device helper or detect BaseOS.
 Keep SDL, graphics and core ownership in the app. No new boot runtime or
 vendor dependency for desktop or mobile.
 
-1. The SDL host implements §6 including optional readiness. Sibling `a0ccb9a`
-   adds `RETROFLUX_DEVICE=rg40xxv` alongside `brick`, preserving `--lessui`
-   and `--local`. The [RG40XX V Apps trial](docs/rg40xxv.md) uses an isolated
+1. The SDL host implements §6 including optional readiness. The V launchers
+   supply `RETROFLUX_DEVICE=rg40xxv` with a [profile](platforms/anbernic/rg40xxv.json)
+   in `RETROFLUX_PROFILE`. Boot owns the model mapping; the player only checks
+   the matching ID and consumes the declared layout. The
+   [RG40XX V Apps trial](docs/rg40xxv.md) uses an isolated
    storage root and returns to the calling menu instead of running boot policy.
-   Build it with `mise run handheld:build -- rg40xxv`, not the Brick
+   Build it with `mise run handheld:build -- alsa`, not the Brick
    binary: the firmware requires versioned ALSA imports for audio.
 2. The [live BaseOS trial](docs/baseos.md#live-trial-on-172) stages Handheld,
    the matching Pulse core, SDL2 and a bounded supervisor with

@@ -17,6 +17,9 @@ ram=/tmp/retroflux-trial
 [ "$HOME" = "$ram" ] && grep -q '^tmpfs /data tmpfs ' /proc/mounts || exit 1
 [ -x ./retroflux-device-session ] && [ -x ./retroflux-handheld ] &&
 	[ -f lib/libSDL2-2.0.so.0 ] && [ -f Cores/retroflux_pulse_libretro.so ] || exit 1
+[ -s ./profile.json ] || exit 1
+RETROFLUX_PROFILE=$(cat ./profile.json) || exit 1
+export RETROFLUX_PROFILE
 read -r mode <"$ram/request"
 case $mode in
 library | listen | probe | speaker) ;;

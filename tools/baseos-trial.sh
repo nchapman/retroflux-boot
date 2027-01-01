@@ -51,7 +51,8 @@ except OSError as error:
 try:
     (trial / 'Cores').mkdir(parents=True)
     (trial / 'lib').mkdir()
-    scripts = [(launcher.with_name('baseos-session.sh'), trial / 'session.sh', 0o755),
+    scripts = [(launcher.with_name('rg40xxv.json'), trial / 'profile.json', 0o644),
+               (launcher.with_name('baseos-session.sh'), trial / 'session.sh', 0o755),
                (launcher, dest / 'launch_frontend.sh', 0o755)]
     for src, dst, mode in [*binaries, *scripts]:
         shutil.copyfile(src, dst)  # Dereference SDK library symlinks.
