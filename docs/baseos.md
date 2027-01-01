@@ -293,6 +293,16 @@ No dropped audio, underruns or xruns were reported. Two simulated hold
 requests then closed separate sessions cleanly; the second loaded the
 first's auto state. TF1 write counters did not advance.
 
+**Physical Power, USB disconnected:** In the interactive build, Pulse
+acknowledged pause in 8.8 ms and finished preparation at 5.257 s. The
+kernel recorded 161.634 seconds suspended. Power-key interrupt counts
+advanced, the RTC interrupt count did not, and the kernel reported five
+successful suspends on the same boot with no failures or immediate second
+sleep. The same frontend and supervisor survived. Pulse ran at 58.6 fps
+after wake, with no reported stalls or audio underruns, then returned to
+the library. Both USB samples were offline. Both battery samples read
+100% and 3,200,000 on the charge counter, too little change to estimate drain.
+
 For a battery-only measurement, disconnect USB **before** entering sleep
 and keep it unplugged through wake. The RAM log samples uptime, USB state,
 percentage and the reported charge counter around the request. Use the
@@ -313,8 +323,9 @@ charging on its next idle refresh about a minute later. Both matched sysfs.
 The active framebuffer page showed the battery and charging mark. The 90 s
 trial deadline still returned 124. A separate muted Pulse probe logged 91%
 charging, passed pause, preview and load, restored the library and exited 0.
-The probe doesn't verify pause header pixels. Discharge and unplug behavior
-on the physical V remain untested; the USB cable also carries ADB.
+The probe doesn't verify pause header pixels. The separate
+[unplugged suspend test](#attended-suspend-to-ram-rg40xx-v-only) used the
+RAM log because disconnecting USB also disconnects ADB.
 
 ### Session brightness
 
