@@ -87,5 +87,17 @@ for name, src in expected.items():
     assert not staged.is_symlink() and staged.read_bytes() == src.read_bytes()
     if staged.parent in (dest, dest / 'trial'):
         assert staged.stat().st_mode & 0o111
+
+standalone = work / 'standalone stage'
+subprocess.run([tool, '--standalone', *args[:-1], standalone], check=True)
+assert not (standalone / 'System').exists()
+assert not (standalone / 'trial').exists()
+boot = root / 'platforms/anbernic/baseos-standalone.sh'
+assert (standalone / 'launch_frontend.sh').read_bytes() == boot.read_bytes()
+for path, src in expected.items():
+    if path.startswith('trial/'):
+        assert (standalone / path.replace('trial/', 'h700/')).read_bytes() == src.read_bytes()
+refuse('--standalone', *args)
+refuse('--unknown', *args[:-1], work / 'bad')
 PY
 echo 'BaseOS trial staging tests passed'

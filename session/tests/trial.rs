@@ -259,3 +259,25 @@ fn interruption_deadline_and_supervisor_death() {
         }
     }
 }
+
+#[test]
+fn standalone_requires_listen_and_explicit_suspend_before_launch() {
+    let trial = Trial::new("standalone");
+    trial.install("#!/bin/sh\necho launched\n");
+    for (mode, power) in [
+        ("probe", None),
+        ("library", None),
+        ("listen", None),
+        ("listen", Some("live")),
+        ("library", Some("suspend")),
+    ] {
+        let mut command = trial.session();
+        command.arg(mode).env("RETROFLUX_STANDALONE", "1");
+        if let Some(value) = power {
+            command.env("RETROFLUX_TRIAL_POWER", value);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(125));
+        assert!(output.stdout.is_empty());
+    }
+}

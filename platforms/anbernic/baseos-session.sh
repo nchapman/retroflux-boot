@@ -1,8 +1,11 @@
 #!/bin/sh
 # Runs inside the launcher's private mount namespace with a fresh RAM home.
 set -eu
-# Inherit the launcher's pinned trial directory rather than looking up TF2 again.
-[ "$(pwd -P)" = /mnt/sdcard/.retroflux/baseos-trial ] || exit 1
+# Each launcher pins its own payload directory before unsharing.
+case ${RETROFLUX_STANDALONE-}:$(pwd -P) in
+:/mnt/sdcard/.retroflux/baseos-trial | 1:/mnt/sdcard/.retroflux/h700) ;;
+*) exit 1 ;;
+esac
 tf2() {
 	[ "$(grep -c ' /mnt/sdcard ' /proc/mounts)" = 1 ] &&
 		[ "$(grep -c ' /mnt/sdcard/' /proc/mounts)" = 0 ] &&
@@ -56,6 +59,9 @@ else
 	mkdir "$ram/card"
 	mkdir -p "$ram/card/ROMs/pulse"
 	printf '\000' >"$ram/card/ROMs/pulse/Pulse.pulse"
+fi
+if [ "${RETROFLUX_STANDALONE-}" = 1 ]; then
+	[ "$persistent:$mode:${RETROFLUX_TRIAL_POWER-}" = 1:listen:suspend ] || exit 1
 fi
 export RETROFLUX_DEVICE=rg40xxv RETROFLUX_STORAGE
 

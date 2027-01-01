@@ -87,12 +87,19 @@ fn now() -> io::Result<Duration> {
 }
 
 #[derive(Default)]
-pub(super) struct Taps {
+pub(super) struct Button {
     pressed: Cell<Option<Duration>>,
+    can_hold: Cell<bool>,
     accept_after: Cell<Duration>,
 }
 
-impl Taps {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Press {
+    Tap,
+    Hold,
+}
+
+impl Button {
     // Compare event timestamps, not read time: the wake press can be queued
     // through driver resume or split across the host's neutral-input barrier.
     pub(super) fn rearm(&self) -> io::Result<()> {
@@ -101,8 +108,16 @@ impl Taps {
         Ok(())
     }
 
-    // Stop at the first tap, leaving any second tap readable for the next poll.
-    pub(super) fn read(&self, mut file: &File) -> io::Result<bool> {
+    // Stop at the first gesture, leaving any second tap readable for the next poll.
+    pub(super) fn read(&self, file: &File) -> io::Result<Option<Press>> {
+        self.read_with_clock(file, now)
+    }
+
+    fn read_with_clock(
+        &self,
+        mut file: &File,
+        clock: impl Fn() -> io::Result<Duration>,
+    ) -> io::Result<Option<Press>> {
         let mut bytes = [0; size_of::<libc::input_event>()];
         for _ in 0..16 {
             match file.read(&mut bytes) {
@@ -133,6 +148,10 @@ impl Taps {
                 1 => {
                     if self.pressed.get().is_none() {
                         self.pressed.set(Some(at));
+                        self.can_hold
+                            .set(clock()?.checked_sub(at).is_some_and(|age| age <= MAX_TAP));
+                    } else {
+                        self.can_hold.set(false);
                     }
                 }
                 2 => (),
@@ -141,15 +160,23 @@ impl Taps {
                         continue;
                     };
                     let held = at.checked_sub(start).ok_or(ErrorKind::InvalidData)?;
-                    let queued = now()?.checked_sub(at).ok_or(ErrorKind::InvalidData)?;
-                    if held <= MAX_TAP && queued <= MAX_TAP {
-                        return Ok(true);
+                    let queued = clock()?.checked_sub(at).ok_or(ErrorKind::InvalidData)?;
+                    if queued > MAX_TAP {
+                        continue;
+                    }
+                    if held <= MAX_TAP {
+                        return Ok(Some(Press::Tap));
+                    }
+                    if self.can_hold.get()
+                        && (Duration::from_millis(1200)..=Duration::from_secs(3)).contains(&held)
+                    {
+                        return Ok(Some(Press::Hold));
                     }
                 }
                 _ => return Err(ErrorKind::InvalidData.into()),
             }
         }
-        Ok(false)
+        Ok(None)
     }
 }
 
@@ -180,12 +207,12 @@ mod tests {
     #[test]
     fn matching_edges_survive_poll_boundaries_and_leave_second_tap_queued() {
         let (file, peer) = stream();
-        let taps = Taps::default();
+        let taps = Button::default();
         let end = now().unwrap();
         let first = end - Duration::from_millis(200);
         send(&peer, first - MAX_TAP, EV_KEY, KEY_POWER, 1);
         send(&peer, first, EV_KEY, 115, 0);
-        assert!(!taps.read(&file).unwrap());
+        assert_eq!(taps.read(&file).unwrap(), None);
         send(&peer, first, EV_KEY, KEY_POWER, 0);
         send(&peer, first, EV_KEY, KEY_POWER, 0);
         send(
@@ -196,32 +223,32 @@ mod tests {
             1,
         );
         send(&peer, end, EV_KEY, KEY_POWER, 0);
-        assert!(taps.read(&file).unwrap());
-        assert!(taps.read(&file).unwrap());
-        assert!(!taps.read(&file).unwrap());
+        assert_eq!(taps.read(&file).unwrap(), Some(Press::Tap));
+        assert_eq!(taps.read(&file).unwrap(), Some(Press::Tap));
+        assert_eq!(taps.read(&file).unwrap(), None);
     }
 
     #[test]
     fn wake_edges_and_presses_straddling_rearm_cannot_trigger_a_second_sleep() {
         let (file, peer) = stream();
-        let taps = Taps::default();
+        let taps = Button::default();
         let end = now().unwrap();
         let queued = end - Duration::from_millis(200);
         send(&peer, queued, EV_KEY, KEY_POWER, 1);
-        assert!(!taps.read(&file).unwrap());
+        assert_eq!(taps.read(&file).unwrap(), None);
         taps.rearm().unwrap();
         send(&peer, queued, EV_KEY, KEY_POWER, 0);
         send(&peer, queued, EV_KEY, KEY_POWER, 1);
         send(&peer, end, EV_KEY, KEY_POWER, 0);
-        assert!(!taps.read(&file).unwrap());
+        assert_eq!(taps.read(&file).unwrap(), None);
         // A delayed read must still reject an old down with a fresh release.
         taps.accept_after.set(end - Duration::from_millis(50));
         send(&peer, queued, EV_KEY, KEY_POWER, 1);
         send(&peer, end, EV_KEY, KEY_POWER, 0);
-        assert!(!taps.read(&file).unwrap());
+        assert_eq!(taps.read(&file).unwrap(), None);
         send(&peer, end, EV_KEY, KEY_POWER, 1);
         send(&peer, end, EV_KEY, KEY_POWER, 0);
-        assert!(taps.read(&file).unwrap());
+        assert_eq!(taps.read(&file).unwrap(), Some(Press::Tap));
     }
 
     #[test]
@@ -245,7 +272,55 @@ mod tests {
                 value,
             );
         }
-        assert!(!Taps::default().read(&file).unwrap());
+        assert_eq!(Button::default().read(&file).unwrap(), None);
+    }
+
+    #[test]
+    fn bounded_hold_requires_fresh_matching_edges_and_fires_once_on_release() {
+        let ms = Duration::from_millis;
+        let down = ms(10_000);
+        for (length, down_age, up_age, expected) in [
+            (600, 0, 0, Some(Press::Tap)),
+            (601, 0, 0, None),
+            (1199, 0, 0, None),
+            (1200, 0, 0, Some(Press::Hold)),
+            (3000, 600, 600, Some(Press::Hold)),
+            (3001, 0, 0, None),
+            (1500, 601, 0, None),
+            (1500, 0, 601, None),
+        ] {
+            let (file, peer) = stream();
+            let button = Button::default();
+            let read = |at| button.read_with_clock(&file, || Ok(at)).unwrap();
+            send(&peer, down, EV_KEY, KEY_POWER, 1);
+            assert_eq!(read(down + ms(down_age)), None);
+            send(&peer, down + ms(600), EV_KEY, KEY_POWER, 2);
+            assert_eq!(read(down + ms(600)), None);
+            let up = down + ms(length);
+            send(&peer, up, EV_KEY, KEY_POWER, 0);
+            send(&peer, up, EV_KEY, KEY_POWER, 0);
+            assert_eq!(read(up + ms(up_age)), expected);
+            assert_eq!(read(up + ms(up_age)), None);
+        }
+    }
+
+    #[test]
+    fn orphan_repeat_duplicate_down_and_wake_hold_cannot_close() {
+        let down = Duration::from_secs(10);
+        for edges in [&[2][..], &[1, 1], &[1]] {
+            let (file, peer) = stream();
+            let button = Button::default();
+            for &value in edges {
+                send(&peer, down, EV_KEY, KEY_POWER, value);
+            }
+            assert_eq!(button.read_with_clock(&file, || Ok(down)).unwrap(), None);
+            if edges == [1] {
+                button.rearm().unwrap();
+            }
+            let up = down + Duration::from_secs(2);
+            send(&peer, up, EV_KEY, KEY_POWER, 0);
+            assert_eq!(button.read_with_clock(&file, || Ok(up)).unwrap(), None);
+        }
     }
 
     #[test]
@@ -253,17 +328,17 @@ mod tests {
         for (kind, code, value) in [(EV_SYN, SYN_DROPPED, 0), (EV_KEY, KEY_POWER, 3)] {
             let (file, peer) = stream();
             send(&peer, now().unwrap(), kind, code, value);
-            assert!(Taps::default().read(&file).is_err());
+            assert!(Button::default().read(&file).is_err());
         }
         let (file, mut peer) = stream();
         peer.write_all(&[1]).unwrap();
         assert_eq!(
-            Taps::default().read(&file).unwrap_err().kind(),
+            Button::default().read(&file).unwrap_err().kind(),
             ErrorKind::InvalidData
         );
         drop(peer);
         assert_eq!(
-            Taps::default().read(&file).unwrap_err().kind(),
+            Button::default().read(&file).unwrap_err().kind(),
             ErrorKind::UnexpectedEof
         );
     }

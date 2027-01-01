@@ -13,6 +13,10 @@ use std::{
     os::unix::process::{CommandExt, ExitStatusExt},
     process::{Child, Command, ExitCode},
     ptr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 fn policy(mode: &str, grant: bool) -> Option<(bool, Option<volume::Playback>, u32)> {
@@ -88,6 +92,16 @@ fn verify_trial_device() -> io::Result<(&'static str, &'static str)> {
 }
 
 fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> io::Result<u8> {
+    // Leave the opt-in in the inherited environment for Handheld. A clean
+    // child exit alone cannot authorize shutdown if live Power never started.
+    let standalone = (env::var("RETROFLUX_STANDALONE").as_deref() == Ok("1"))
+        .then(|| Arc::new(AtomicBool::new(false)));
+    if standalone.is_some()
+        && (!matches!(playback, Some(volume::Playback::Speaker))
+            || env::var("RETROFLUX_TRIAL_POWER").as_deref() != Ok("suspend"))
+    {
+        return Err(io::Error::other("standalone requires listen and suspend"));
+    }
     // Block before fork so even an immediate exit stays pending for sigwait.
     // SAFETY: this single-threaded binary owns its signal dispositions for
     // its entire lifetime. The set is initialized before use and not retained.
@@ -198,11 +212,12 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     drop(client);
     if let Some((trial, server, client)) = power {
         drop(client);
+        let ready = standalone.clone();
         let mut audio = lease.as_ref().map(|lease| lease.controller(child.id()));
         if let Err(error) = std::thread::Builder::new()
             .name("trial-power".into())
             .spawn(move || {
-                trial.serve(server, || {
+                trial.serve(server, ready.as_deref(), || {
                     audio.as_mut().is_some_and(|read| read(None).is_some())
                 })
             })
@@ -243,6 +258,9 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
         }
         // A stop or continue also raises SIGCHLD; keep the original alarm.
         if let Some(status) = child.try_wait()? {
+            if status.success() && standalone.is_some_and(|ready| !ready.load(Ordering::Acquire)) {
+                return Err(io::Error::other("standalone Power unavailable"));
+            }
             if !status.success() {
                 eprintln!("session: frontend failed: {status}");
             }

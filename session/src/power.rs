@@ -8,6 +8,7 @@ use std::{
     ffi::OsStr,
     io::{self, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -55,13 +56,30 @@ impl Trial {
         matches!(self.reason, "live" | "suspend")
     }
 
-    pub fn serve(self, mut stream: UnixStream, audio_ready: impl FnMut() -> bool) {
+    pub fn serve(
+        self,
+        mut stream: UnixStream,
+        standalone: Option<&AtomicBool>,
+        audio_ready: impl FnMut() -> bool,
+    ) {
         if self.physical() {
             if let Err(error) = button::serve(
                 &mut stream,
                 self.live(),
+                standalone,
                 (self.reason == "suspend").then_some(audio_ready),
             ) {
+                // A normal UI Quit also disconnects the socket. For other
+                // failures (including a bad heartbeat), fail closed even if
+                // the child returns zero before the watchdog expires.
+                if let Some(ready) = standalone
+                    && !matches!(
+                        error.kind(),
+                        ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof
+                    )
+                {
+                    ready.store(false, Ordering::Release);
+                }
                 eprintln!("session: button trial aborted: {error}");
             }
             return;

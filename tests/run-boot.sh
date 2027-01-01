@@ -15,7 +15,7 @@ tools/compose.sh "$work/dist" >/dev/null
 # are fixtures. Copy regular utilities rather than exposing all of /usr/bin.
 bin=$work/bin
 mkdir "$bin"
-for tool in sh cat grep ln mkdir rm mv cp dd chmod cmp tar gzip date mktemp strings dirname env; do
+for tool in sh cat grep ln mkdir rm mv cp dd chmod cmp tar gzip date mktemp strings dirname env stat; do
 	cp -L "$(type -P "$tool")" "$bin/$tool"
 done
 # Exercise the real ash interpreter (including RAM re-exec), tar and binary
@@ -198,7 +198,7 @@ boot() {
 			--ro-bind-try "$fixture/retroflux-bt" /retroflux-bt)
 	fi
 	if [[ $entry == /mnt/sdcard/System/launch_frontend.sh ]]; then
-		args+=(--ro-bind "$fixture/bin" /usr/bin --ro-bind "$fixture/run" /run)
+		args+=(--ro-bind "$fixture/bin" /usr/bin --ro-bind "$fixture/sbin" /usr/sbin --ro-bind "$fixture/run" /run)
 	fi
 	if [[ -d $fixture/etc ]]; then
 		args+=(--bind "$fixture/tmp" /tmp --ro-bind "$fixture/etc" /etc)

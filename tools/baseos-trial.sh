@@ -1,22 +1,28 @@
 #!/bin/sh
-# Stage a host-side trial only. Keep the launcher outside System/.
+# Stage on the host only. Keep the launcher outside System/.
 set -eu
 
+mode=trial
+if [ "${1-}" = --standalone ]; then
+	mode=standalone
+	shift
+fi
 if [ "$#" -ne 4 ]; then
-	echo 'usage: tools/baseos-trial.sh PAYLOAD SDL2 SESSION DEST' >&2
+	echo 'usage: tools/baseos-trial.sh [--standalone] PAYLOAD SDL2 SESSION DEST' >&2
 	exit 2
 fi
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)
-python3 - "$root" "$@" <<'PY'
+python3 - "$mode" "$root" "$@" <<'PY'
 from pathlib import Path
 import shutil
 import sys
 
-if not all(sys.argv[2:]):
+mode = sys.argv[1]
+if not all(sys.argv[3:]):
     sys.exit('expected four non-empty paths')
-root, payload, sdl, session, dest = map(Path, sys.argv[1:])
-launcher = root / 'platforms/anbernic/baseos-trial.sh'
-trial = dest / 'trial'
+root, payload, sdl, session, dest = map(Path, sys.argv[2:])
+launcher = root / f'platforms/anbernic/baseos-{mode}.sh'
+trial = dest / ('h700' if mode == 'standalone' else 'trial')
 core = 'Cores/retroflux_pulse_libretro.so'
 binaries = [
     (payload / 'retroflux-handheld', trial / 'retroflux-handheld', 0o755),

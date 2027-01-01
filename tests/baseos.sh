@@ -6,7 +6,7 @@ baseos_fixture() {
 	entry=$sd/System/launch_frontend.sh
 	trial=$card/.retroflux/baseos-trial
 	ram=$fixture/tmp/retroflux-trial
-	mkdir -p "$card/System" "$trial"/{lib,Cores} "$ram" "$fixture"/{bin,etc,run} \
+	mkdir -p "$card/System" "$trial"/{lib,Cores} "$ram" "$fixture"/{bin,sbin,etc,run} \
 		"$fixture/sys/class/graphics/fb0" "$fixture/sys/class/switch/"{extcon0,hdmi} \
 		"$fixture/proc/asound/card0/pcm0p/sub0"
 	cp platforms/anbernic/baseos-trial.sh "$fixture$entry"
@@ -127,7 +127,25 @@ printf '\000' | cmp - "$RETROFLUX_STORAGE/ROMs/pulse/Pulse.pulse"
 [ "$RETROFLUX_READY" = "$HOME/ready" ]
 [ "$LD_LIBRARY_PATH" = "$PWD/lib" ]
 [ "$ALSA_CONFIG_PATH" = "$HOME/alsa.conf" ]
-[ -f used.sh ] && [ ! -e /mnt/sdcard/System/launch_frontend.sh ] || exit 1
+if [ -f /record/standalone ]; then
+    [ "${RETROFLUX_STANDALONE:-}" = 1 ]
+    [ "$PWD" = /mnt/sdcard/.retroflux/h700 ]
+    [ "$RETROFLUX_TRIAL_POWER" = suspend ]
+    [ "$1" = listen ] && [ -f /mnt/sdcard/System/launch_frontend.sh ] || exit 1
+    [ ! -e ../rg40xxv-resume-v1 ]
+    if [ -e /record/expected ]; then
+        cmp /record/expected "$HOME/resume"
+        echo restore >>/record/calls
+    else
+        [ ! -e "$HOME/resume" ]
+    fi
+    if [ -f /record/next ]; then cp /record/next "$HOME/resume.next"; fi
+    if [ ! -e /record/not-ready ]; then echo ready >"$HOME/ready"; fi
+    if [ -e /record/usb ]; then echo host >/run/usb-storage-device; fi
+else
+    [ -z "${RETROFLUX_STANDALONE+x}" ]
+    [ -f used.sh ] && [ ! -e /mnt/sdcard/System/launch_frontend.sh ] || exit 1
+fi
 echo "session $* $RETROFLUX_DEVICE $RETROFLUX_RENDERER ${RETROFLUX_GAME_TRANSITION-unset}" >>/record/calls
 if [ -e /record/jack ]; then echo HEADPHONE=1 >/record/jack; fi
 if [ -e /record/interrupt ]; then
@@ -151,8 +169,104 @@ baseos_card() {
 	echo progress >"$card/Saves/Retroflux/keep"
 }
 
+baseos_standalone() {
+	baseos_card "standalone $1"
+	mv "$trial" "$card/.retroflux/h700"
+	trial=$card/.retroflux/h700
+	marker=$card/.retroflux/rg40xxv-resume-v1
+	rm "$ram"/{power,storage,request}
+	rmdir "$ram"
+	touch "$fixture/record/standalone"
+	cp platforms/anbernic/baseos-standalone.sh "$fixture$entry"
+	cat >"$fixture/sbin/poweroff" <<'EOF'
+#!/bin/sh
+[ "$#" = 0 ] && [ "$PWD" = / ] && [ -z "${HOME+x}" ] || exit 2
+echo 'BaseOS poweroff' >>/record/calls
+if [ -e /record/fail-off ]; then exit 1; fi
+EOF
+	cat >"$fixture/bin/sleep" <<'EOF'
+#!/bin/sh
+echo "park $*" >>/record/calls
+EOF
+	chmod +x "$fixture/sbin/poweroff" "$fixture/bin/sleep"
+}
+
+standalone_tests() {
+	local marker
+	baseos_standalone 'save, power off and resume once'
+	echo 'opaque game id' >"$fixture/record/next"
+	boot || fail 'standalone game shutdown'
+	called 'session listen'
+	before 'lineout volume 31' 'sync -f .'
+	before 'sync -f .' 'BaseOS poweroff'
+	cmp "$marker" "$fixture/record/next" || fail 'missing game marker'
+	[[ -e $fixture$entry ]] || fail 'removed standalone launcher'
+	boot || fail 'respawn guard'
+	called 'park 3600'
+	absent session
+	absent poweroff
+	cmp "$marker" "$fixture/record/next" || fail 'respawn consumed marker'
+	# New RAM, same TF2. Exit from the library this time.
+	mv "$ram" "$ram.first"
+	mv "$fixture/record/next" "$fixture/record/expected"
+	printf '\010\367' >"$fixture/record/quiet"
+	boot || fail 'restore stopped at startup'
+	before 'sync -f .' restore
+	called 'BaseOS poweroff'
+	[[ ! -e $marker ]] || fail 'library exit rearmed old game'
+	grep -qx progress "$card/Saves/Retroflux/keep" || fail 'lost progress'
+
+	baseos_standalone 'oversized stale marker'
+	printf '%01025d' 1 >"$marker"
+	boot || fail 'bad marker blocked library'
+	absent restore
+	called 'BaseOS poweroff'
+	[[ ! -e $marker ]] || fail 'oversized marker still armed'
+
+	for fault in crash not-ready fail-off fail-private fail-sync bad-next usb wrong-model fallback stacked nested maintenance missing-sdl; do
+		baseos_standalone "$fault"
+		echo next >"$fixture/record/next"
+		case $fault in
+		crash | not-ready | fail-off | fail-private) touch "$fixture/record/$fault" ;;
+		fail-sync)
+			printf '#!/bin/sh\nexit 1\n' >"$fixture/bin/sync"
+			chmod +x "$fixture/bin/sync"
+			;;
+		bad-next) printf '%01025d' 1 >"$fixture/record/next" ;;
+		usb)
+			touch "$fixture/record/usb"
+			ln -s /record/usb "$fixture/run/usb-storage-device"
+			;;
+		wrong-model) echo BASEOS_TARGET=rg35xxplus >"$fixture/etc/baseos-release" ;;
+		fallback) echo '/dev/mmcblk0p7 /mnt/sdcard vfat rw,noatime 0 0' >"$fixture/proc/mounts" ;;
+		stacked) echo '/dev/mmcblk0p7 /mnt/sdcard vfat rw,noatime 0 0' >>"$fixture/proc/mounts" ;;
+		nested) echo '/dev/mmcblk0p6 /mnt/sdcard/Saves ext4 rw 0 0' >>"$fixture/proc/mounts" ;;
+		maintenance) touch "$fixture/run/baseos-shutting-down" ;;
+		missing-sdl) rm "$trial/lib/libSDL2-2.0.so.0" ;;
+		esac
+		if boot; then fail 'standalone failure lost'; fi
+		if [[ $fault == fail-off ]]; then
+			called 'BaseOS poweroff'
+		else
+			absent poweroff
+			[[ ! -e $marker ]] || fail 'published after failure'
+		fi
+		case $fault in
+		crash | fail-off | not-ready | bad-next | fail-sync | usb) called 'session listen' ;;
+		*) absent session ;;
+		esac
+		if [[ $fault == crash || $fault == fail-off ]]; then
+			boot || fail 'failure guard'
+			called 'park 3600'
+			absent session
+			absent poweroff
+		fi
+	done
+}
+
 baseos_tests() {
 	local trial ram fault rc
+	standalone_tests
 	baseos_fixture 'one shot'
 	boot || fail 'probe failed'
 	called 'private mount -t tmpfs -o size=1m,nosuid,nodev,noexec tmpfs /data'

@@ -34,7 +34,7 @@ impl Trial {
             handshake(&mut stream, false)?;
             let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
                 input.read_exact(&mut [0])?;
-                Ok(true)
+                Ok(Some(Press::Tap))
             })?;
             if sleep.is_some() {
                 watch.heartbeat = Some(WAIT);
@@ -159,11 +159,11 @@ fn live_standby_waits_for_input_then_rearms_for_another_cycle() {
         handshake(&mut stream, true)?;
         let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
             input.read_exact(&mut [0])?;
-            Ok(true)
+            Ok(Some(Press::Tap))
         })?;
         watch.heartbeat = Some(SHORT);
         for grace in [Duration::ZERO, WAIT] {
-            watch.wait_tap(|| Ok(()))?;
+            assert!(!watch.wait_awake(false)?);
             watch.cycle(
                 Instant::now(),
                 grace,
@@ -262,4 +262,101 @@ fn disconnect_aborts_instead_of_authorizing_wake() {
     let trial = Trial::start(WAIT, WAIT);
     drop(trial.peer);
     assert!(trial.task.join().unwrap().is_err());
+}
+
+#[test]
+fn standalone_hold_closes_only_while_awake_on_the_current_ticket() {
+    let (mut stream, mut peer) = UnixStream::pair().unwrap();
+    let (mut input, mut key) = UnixStream::pair().unwrap();
+    peer.set_read_timeout(Some(WAIT)).unwrap();
+    let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
+        let mut byte = [0];
+        input.read_exact(&mut byte)?;
+        Ok(Some(if byte[0] == 1 {
+            Press::Tap
+        } else {
+            Press::Hold
+        }))
+    })
+    .unwrap();
+    watch.heartbeat = Some(WAIT);
+    // Attended mode ignores a hold. A standalone tap still starts a doze.
+    key.write_all(&[2, 1, 1]).unwrap();
+    assert!(!watch.wait_awake(false).unwrap());
+    assert!(!watch.wait_awake(true).unwrap());
+    // A hold while prepared cannot close or wake. Only the tap wakes.
+    key.write_all(&[2, 1]).unwrap();
+    assert_eq!(watch.wait_press(false, || Ok(())).unwrap(), Press::Tap);
+    peer.write_all(b"{\"v\":1,\"op\":\"listening\",\"id\":2}\n")
+        .unwrap();
+    watch.rearm().unwrap();
+    key.write_all(&[2]).unwrap();
+    assert!(watch.wait_awake(true).unwrap());
+    drop(stream);
+    let mut sent = String::new();
+    peer.read_to_string(&mut sent).unwrap();
+    assert_eq!(sent, "{\"v\":1,\"op\":\"close\",\"id\":2}\n");
+}
+
+#[test]
+fn hold_during_heartbeat_waits_for_matching_listening() {
+    for id in [1, 2] {
+        let (mut stream, mut peer) = UnixStream::pair().unwrap();
+        let (mut input, mut key) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(WAIT)).unwrap();
+        let task = thread::spawn(move || {
+            let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || {
+                input.read_exact(&mut [0])?;
+                // Already accepted by the evdev reader. The acknowledgement
+                // can arrive after the original input freshness window.
+                Ok(Some(Press::Hold))
+            })?;
+            watch.heartbeat = Some(SHORT);
+            watch.wait_awake(true)
+        });
+        let mut line = String::new();
+        BufReader::new(&peer).read_line(&mut line).unwrap();
+        assert_eq!(line, "{\"v\":1,\"op\":\"heartbeat\",\"id\":1}\n");
+        key.write_all(&[1]).unwrap();
+        writeln!(peer, "{{\"v\":1,\"op\":\"listening\",\"id\":{id}}}").unwrap();
+        line.clear();
+        BufReader::new(&peer).read_line(&mut line).unwrap();
+        let result = task.join().unwrap();
+        if id == 1 {
+            assert!(result.unwrap());
+            assert_eq!(line, "{\"v\":1,\"op\":\"close\",\"id\":1}\n");
+        } else {
+            assert!(result.is_err());
+            assert!(line.is_empty());
+        }
+    }
+}
+
+#[test]
+fn lost_power_device_is_not_a_normal_ui_disconnect() {
+    let (mut stream, _peer) = UnixStream::pair().unwrap();
+    let (input, key) = UnixStream::pair().unwrap();
+    let mut watch = Watch::new(&mut stream, input.as_raw_fd(), || Ok(None)).unwrap();
+    watch.heartbeat = Some(WAIT);
+    drop(key);
+    assert_eq!(watch.wait_awake(true).unwrap_err().kind(), ErrorKind::Other);
+}
+
+#[test]
+fn failed_handshake_does_not_authorize_standalone_shutdown() {
+    let (mut stream, mut peer) = UnixStream::pair().unwrap();
+    let ready = AtomicBool::new(false);
+    let frontend = thread::spawn(move || {
+        peer.set_read_timeout(Some(WAIT)).unwrap();
+        peer.write_all(b"{\"v\":1,\"op\":\"hello\"}\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(&peer).read_line(&mut line).unwrap();
+        assert_eq!(line, "{\"v\":1,\"op\":\"watch-live\"}\n");
+        peer.write_all(b"{\"v\":1,\"op\":\"listening\",\"id\":2}\n")
+            .unwrap();
+    });
+    let error = serve(&mut stream, true, Some(&ready), Some(|| true)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    frontend.join().unwrap();
+    assert!(!ready.load(Ordering::Acquire));
 }

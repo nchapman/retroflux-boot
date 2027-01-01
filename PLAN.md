@@ -29,7 +29,7 @@ is ready for installation. See the [hardware plan](#10-staged-hardware-plan).
 
 ## 1. Shape
 
-**Proposed standalone reference path:** BaseOS → `System/launch_frontend.sh`
+**[Standalone reference path](docs/baseos.md#standalone-boot-and-shutdown):** BaseOS → `System/launch_frontend.sh`
 → `retroflux-device-session` → `retroflux-handheld --device`. Shell checks
 prerequisites and updates the payload. The runtime supervises one frontend,
 not one process per game. Shell resolves the trial and requests shutdown
@@ -438,7 +438,10 @@ vendor dependency for desktop or mobile.
    the matching Pulse core, SDL2 and a bounded supervisor with
    `tools/baseos-trial.sh`. Storage defaults to RAM; attended sessions can
    [keep Pulse progress on TF2](docs/baseos.md#keep-pulse-progress-on-tf2).
-   This isn't an update package. The stock packager doesn't copy `Cores/`.
+   With `--standalone`, stage the persistent V launcher and `h700/`
+   payload instead. It requests orderly shutdown on clean exit and returns
+   to Pause after a saved game shutdown. Neither mode is an update package.
+   The stock packager doesn't copy `Cores/`.
 3. Later: `Platform::Rg35xxPlus` (input map, Mali GLES via SDL2, bundled
    `libSDL2`) — a frontend port, tracked there; its `platform.sh` and shui
    input table are developed here against a stub payload meanwhile.

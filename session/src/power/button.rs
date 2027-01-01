@@ -1,10 +1,12 @@
 //! Physical Power trials share one save and input protocol.
 //! A single poll owner can relight the panel even while the core is saving.
+use super::key::Press;
 use super::{Message, key, parse, receive, suspend};
 use crate::panel;
 use std::{
     io::{self, ErrorKind, Read, Write},
     os::{fd::AsRawFd, unix::net::UnixStream},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -35,25 +37,31 @@ type Sleep<'a> = &'a mut dyn FnMut(Instant) -> io::Result<bool>;
 pub(super) fn serve(
     stream: &mut UnixStream,
     live: bool,
+    standalone: Option<&AtomicBool>,
     audio: Option<impl FnMut() -> bool>,
 ) -> io::Result<()> {
     handshake(stream, live)?;
     let input = key::open()?;
-    let taps = key::Taps::default();
+    let button = key::Button::default();
     let input_fd = input.as_raw_fd();
     let peer = stream.as_raw_fd();
     let mut sleep =
         audio.map(|mut ready| move |deadline| suspend::enter(input_fd, peer, deadline, &mut ready));
-    let mut watch = Watch::new(stream, input.as_raw_fd(), || taps.read(&input))?;
+    let mut watch = Watch::new(stream, input.as_raw_fd(), || button.read(&input))?;
     if live {
-        if sleep.is_some() {
+        if let Some(ready) = standalone {
+            ready.store(true, Ordering::Release);
+            eprintln!("session: standalone Power ready");
+        } else if sleep.is_some() {
             eprintln!("session: attended suspend ready");
         } else {
             eprintln!("session: live Power ready");
         }
         watch.heartbeat = Some(Duration::from_secs(25));
         loop {
-            watch.wait_tap(|| Ok(()))?;
+            if watch.wait_awake(standalone.is_some())? {
+                return Ok(());
+            }
             let start = Instant::now();
             let mut panel = panel::blank()?;
             watch.cycle(
@@ -65,13 +73,13 @@ pub(super) fn serve(
             )?;
             watch.rearm()?;
             if sleep.is_some() {
-                taps.rearm()?;
+                button.rearm()?;
             }
         }
     }
     eprintln!("session: watching for one short Power tap");
-    match watch.next(Instant::now() + ARM)? {
-        Event::Tap => (),
+    match watch.next(Instant::now() + ARM, false)? {
+        Event::Press(_) => (),
         Event::Timer => return watch.send("done"),
         Event::Reply(_) => return Err(ErrorKind::InvalidData.into()),
     }
@@ -81,7 +89,7 @@ pub(super) fn serve(
 }
 
 enum Event {
-    Tap,
+    Press(Press),
     Timer,
     Reply(Message),
 }
@@ -89,20 +97,20 @@ enum Event {
 struct Watch<'a, F> {
     peer: &'a mut UnixStream,
     input: libc::c_int,
-    tap: F,
+    read: F,
     line: [u8; 256],
     used: usize,
     id: u64,
     heartbeat: Option<Duration>,
 }
 
-impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
-    fn new(peer: &'a mut UnixStream, input: libc::c_int, tap: F) -> io::Result<Self> {
+impl<'a, F: FnMut() -> io::Result<Option<Press>>> Watch<'a, F> {
+    fn new(peer: &'a mut UnixStream, input: libc::c_int, read: F) -> io::Result<Self> {
         peer.set_nonblocking(true)?;
         Ok(Self {
             peer,
             input,
-            tap,
+            read,
             line: [0; 256],
             used: 0,
             id: 1,
@@ -121,12 +129,13 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
     fn listening(
         &mut self,
         timeout: Duration,
-        mut on_tap: impl FnMut() -> io::Result<()>,
+        holds: bool,
+        mut on_press: impl FnMut(Press) -> io::Result<()>,
     ) -> io::Result<()> {
         let deadline = Instant::now() + timeout;
         loop {
-            match self.next(deadline)? {
-                Event::Tap => on_tap()?,
+            match self.next(deadline, holds)? {
+                Event::Press(press) => on_press(press)?,
                 Event::Reply(reply) if reply.op == "listening" && reply.id == Some(self.id) => {
                     // SAFETY: the supervisor owns SIGALRM, blocked before fork.
                     #[cfg(not(test))]
@@ -143,26 +152,53 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
     fn rearm(&mut self) -> io::Result<()> {
         self.id = self.id.checked_add(1).ok_or(ErrorKind::InvalidData)?;
         // Ignore transition input until the host confirms neutral controls.
-        self.listening(Duration::from_secs(35), || Ok(()))
+        self.listening(Duration::from_secs(35), false, |_| Ok(()))
     }
 
-    fn wait_tap(&mut self, mut on_tap: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    // Only this awake wait may turn a release into an orderly close. Never
+    // blank the panel, request a checkpoint or enter suspend on this path.
+    fn wait_awake(&mut self, standalone: bool) -> io::Result<bool> {
+        match self.wait_press(standalone, || Ok(()))? {
+            Press::Tap => Ok(false),
+            Press::Hold if self.used != 0 => Err(ErrorKind::InvalidData.into()),
+            Press::Hold => {
+                self.send("close")?;
+                eprintln!("session: Power hold close requested (id={})", self.id);
+                Ok(true)
+            }
+        }
+    }
+
+    fn wait_press(
+        &mut self,
+        holds: bool,
+        mut on_tap: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<Press> {
         let interval = self.heartbeat.ok_or(ErrorKind::InvalidInput)?;
         loop {
-            match self.next(Instant::now() + interval)? {
-                Event::Tap => return on_tap(),
+            match self.next(Instant::now() + interval, holds)? {
+                Event::Press(press) => {
+                    if press == Press::Tap {
+                        on_tap()?;
+                    }
+                    return Ok(press);
+                }
                 Event::Timer if self.used == 0 => {
                     self.send("heartbeat")?;
-                    let mut tapped = false;
-                    self.listening(Duration::from_secs(7), || {
-                        if !tapped {
-                            on_tap()?;
-                            tapped = true;
+                    let mut pending = None;
+                    self.listening(Duration::from_secs(7), holds, |press| {
+                        if pending.is_none() {
+                            if press == Press::Tap {
+                                on_tap()?;
+                            }
+                            pending = Some(press);
                         }
                         Ok(())
                     })?;
-                    if tapped {
-                        return Ok(());
+                    // Freshness belongs to the evdev read, not the later UI
+                    // reply. A slow but valid heartbeat must not eat the hold.
+                    if let Some(press) = pending {
+                        return Ok(press);
                     }
                 }
                 _ => return Err(ErrorKind::InvalidData.into()),
@@ -188,8 +224,8 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
             } else {
                 end
             };
-            match self.next(deadline)? {
-                Event::Tap => {
+            match self.next(deadline, false)? {
+                Event::Press(_) => {
                     // Never wait for an in-flight save to relight the LCD. Only
                     // its successful completion can unlock automatic resume.
                     if !wake {
@@ -222,15 +258,15 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
                 if let Some(run) = sleep {
                     // Let an arriving second tap win over suspend. Never
                     // commit while a reply is still arriving or overdue.
-                    match self.next(end.min(Instant::now() + Duration::from_millis(30)))? {
-                        Event::Tap => break "wake",
+                    match self.next(end.min(Instant::now() + Duration::from_millis(30)), false)? {
+                        Event::Press(_) => break "wake",
                         Event::Timer if self.used == 0 && Instant::now() < end => {
                             break if run(end)? { "wake" } else { "cancel" };
                         }
                         _ => break "cancel",
                     }
                 }
-                self.wait_tap(&mut restore)?;
+                self.wait_press(false, &mut restore)?;
                 wake = true;
             }
             if wake && matches!(phase, Phase::Quiet | Phase::Prepared) {
@@ -247,7 +283,7 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
         self.send(result)
     }
 
-    fn next(&mut self, deadline: Instant) -> io::Result<Event> {
+    fn next(&mut self, deadline: Instant, holds: bool) -> io::Result<Event> {
         // A wake edge can interrupt a fragmented response. Keep the prefix
         // across poll calls rather than treating the suffix as a new message.
         let line = &mut self.line;
@@ -271,11 +307,18 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
                 }
                 return Err(error);
             }
-            if fds.iter().any(|fd| fd.revents & !libc::POLLIN != 0) {
+            // Only the UI socket may disappear during a normal Quit.
+            if fds[0].revents & !libc::POLLIN != 0 {
+                return Err(io::Error::other("lost Power input"));
+            }
+            if fds[1].revents & !libc::POLLIN != 0 {
                 return Err(ErrorKind::BrokenPipe.into());
             }
-            if fds[0].revents != 0 && (self.tap)()? {
-                return Ok(Event::Tap);
+            if fds[0].revents != 0
+                && let Some(press) = (self.read)().map_err(io::Error::other)?
+                && (press == Press::Tap || holds)
+            {
+                return Ok(Event::Press(press));
             }
             if fds[1].revents != 0 {
                 let count = self.peer.read(&mut line[self.used..])?;

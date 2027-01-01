@@ -472,10 +472,19 @@ kernel entry: the V's USB gadget can block `wakeup_count` indefinitely.
 Keep the trial attended and off by default until physical wake and
 independent emergency protection are established.
 
-Normal shutdown is different: ask the host to close via the existing game
-teardown path, report failures and return through the launcher. Neither
-hardware cutoffs nor forced termination promise a final save. Never defeat
-an emergency shutdown to finish a checkpoint.
+On the dedicated V card, `RETROFLUX_STANDALONE=1` requires `listen` and
+`RETROFLUX_TRIAL_POWER=suspend`. Handheld inherits the standalone flag.
+Only while awake and listening, releasing Power after 1.2–3 seconds sends
+`close` with the current live ticket instead of `doze`. Both edges must
+be fresh (at most 600 ms queued); a repeat never starts a gesture. Tap
+for sleep or wake as before. Don't keep holding for hardware cutoff.
+
+Normal shutdown asks the host to close via the existing game teardown
+path, report failures and return through the launcher. The supervisor
+requires live Power readiness before accepting a successful standalone
+exit; only shell requests poweroff. Neither hardware cutoffs nor forced
+termination promise a final save. Never defeat an emergency shutdown to
+finish a checkpoint.
 
 ## How to port a device
 

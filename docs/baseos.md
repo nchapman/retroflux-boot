@@ -58,7 +58,8 @@ updates and handle exit. **`System/frontend` takes precedence**; don't ship
 both or overwrite another frontend. Don't install a stock `dmenu.bin` hook,
 run a MinUI installer or guess which physical card to mount.
 
-Proposed layout on a dedicated test card, relative to `/mnt/sdcard`:
+Layout on a dedicated test card, relative to `/mnt/sdcard` (shui and
+model-specific device settings are still proposed):
 
 ```text
 System/launch_frontend.sh          BaseOS runs this with /bin/sh
@@ -88,6 +89,76 @@ Roms/  Bios/  Saves/               outside the payload swap
   preserve diagnostics (`/tmp/generic.log` is replaced on launch), stop any
   surviving session before recovery, and offer one-shot `shui` recovery or a
   safe shutdown. Never loop through fresh game launches or assume a stock UI.
+
+## Standalone boot and shutdown
+
+**Development card only: RG40XX V, BaseOS 1.7.2, dedicated TF2 with the
+[prepared Pulse library](#keep-pulse-progress-on-tf2).** Use matching
+Handheld and supervisor builds with standalone support. Keep the V
+attended and charged. Leave headphones and HDMI disconnected; there is
+no hotplug protection or validated low-battery shutdown policy.
+
+- Tap Power to [sleep or wake](#attended-suspend-to-ram-rg40xx-v-only).
+  To **shut down**, with the screen awake, hold Power for about two
+  seconds **and release** (accepted range 1.2–3 seconds). Don't keep
+  holding for a forced cutoff. Let shutdown complete before removing TF2.
+- Shut down during play or from Pause to return to **Pause** next boot.
+  The game should wait there without advancing or opening audio. Choose
+  **Resume** when ready. **Quit Game** returns to the library; shutting
+  down there boots back to the library. A clean exit from the library
+  also requests shutdown on this card, unlike the one-shot launcher.
+- The launcher does not handle updates. To roll back, with the device
+  off, remove only the Retroflux `System/launch_frontend.sh` on TF2.
+  Leave the saves and other user directories in place. BaseOS will
+  return to its missing-frontend screen. To skip a pending game without
+  deleting any save, remove only `.retroflux/rg40xxv-resume-v1`.
+
+Use the same [host build inputs](#host-staging) as the live trial:
+
+```sh
+stage=$(mktemp -d)
+tools/baseos-trial.sh --standalone "$PAYLOAD" "$SYSROOT/usr/lib/libSDL2-2.0.so.0" \
+  dist/retroflux-device-session "$stage/baseos"
+```
+
+This stages on the host, **not** on a card. Check the physical card and
+[handoff prerequisites](#one-handoff-not-an-installer) first. With no
+other launcher or process using the card, put the complete staged `h700/`
+at `.retroflux/h700/` on TF2. Verify it before publishing the matching
+`launch_frontend.sh` last, by same-card rename into `System/`. On a running
+BaseOS this can launch immediately. Never overwrite another frontend.
+
+The [standalone launcher](../platforms/anbernic/baseos-standalone.sh)
+claims a fresh `/tmp/retroflux-trial/` once per boot. It uses the same
+TF2 validation, private session, capped speaker startup and save layout as
+TF2 play. Only this launcher sets `RETROFLUX_STANDALONE=1`. A hold sends
+`close`, not an emergency kill. After successful game teardown Handheld
+may write a small opaque `resume.next` in RAM. The shell publishes it on
+TF2 by rename and syncs before transferring control to the stock
+`/usr/sbin/poweroff` **outside** the private mount namespace. Keep the
+normal BaseOS storage protections; don't use a forced reboot or poweroff.
+
+The next boot consumes and syncs removal of the marker before launching
+Handheld. It isn't save data or a path. Handheld checks the library
+selection and the normal automatic state before opening Pause. A stale or
+missing hint must not launch a different game. Abrupt power loss doesn't
+promise a resume point. A failed launch, crash, save error or missing
+readiness signal isn't a clean shutdown request. Init re-entry parks
+instead of launching another child. Inspect `log` and, if present, `status`
+in the RAM directory over ADB; status is the session result, **not** proof
+the device powered off. Don't clear the guard with processes running.
+
+### Fresh-session checks on the V
+
+With a copy of the Pulse library, a test supervisor sent the normal live
+`close` request on a timer and a test launcher logged instead of powering
+off. A new process restored to native Vulkan Pause. At 4.71 s the test
+counted one redraw and zero game draws; the PCM was closed. Scripted
+Resume opened audio and gameplay reached 58 fps. With the unmodified
+Handheld build (`1ed0db9`), a BaseOS handoff showed Resume selected on
+the active framebuffer page. Closing again from Pause preserved the
+automatic state byte for byte. A mismatched hint returned to the library
+without renewing the marker. These aren't physical Power or cold-boot tests.
 
 ## Live trial on 1.7.2
 
@@ -306,8 +377,8 @@ cover the responsive session, not a hung frontend or lost input device.
 Only for a supervised test on BaseOS 1.7.2 with the TF2 trial, a charged
 battery, a known wake path and nobody else handling Power. Use the same
 interactive setup, but explicitly request `suspend` (one line, LF terminated)
-in the RAM power file **instead of** `live`. This is not enabled on boot or
-by any menu setting. There is no idle timer, alarm or automatic retry.
+in the RAM power file **instead of** `live`. The separate standalone
+launcher selects this mode automatically. There is no idle timer, alarm or automatic retry.
 Keep the speaker and display connections unchanged. Use disposable or
 backed-up Pulse saves.
 
