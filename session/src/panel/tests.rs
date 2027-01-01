@@ -3,6 +3,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 struct Fake {
+    level: Mutex<u8>,
     value: Cell<u8>,
     fail_write: Cell<bool>,
     fail_read: Cell<bool>,
@@ -21,7 +22,7 @@ impl Display for Rc<Fake> {
     }
     fn write(&self, value: u8) -> io::Result<()> {
         if value == 0 {
-            assert_eq!(fs::read(&self.lease).unwrap(), [50, 0]);
+            assert_eq!(fs::read(&self.lease).unwrap(), [self.value.get(), 0]);
         } else {
             assert!(on_scale(value));
         }
@@ -45,6 +46,7 @@ fn trial(test: impl FnOnce(&Rc<Fake>, &Path)) {
     ));
     fs::create_dir(&dir).unwrap();
     let lcd = Rc::new(Fake {
+        level: Mutex::new(START),
         value: Cell::new(50),
         lease: dir.join("lease"),
         fail_write: Cell::new(false),
@@ -66,7 +68,7 @@ fn only_adjacent_levels_and_zero_is_not_off() {
         }
         assert_eq!(lcd.writes.get(), 0);
         assert!(!lease.exists());
-        let mut control = controller(lcd.clone(), lease).unwrap();
+        let mut control = controller(lcd.clone(), lease, &lcd.level).unwrap();
         assert_eq!(control(None), Some(Brightness { level: 10, max: 10 }));
         for level in (0..10).rev().chain(1..=10).chain([9]) {
             assert_eq!(control(Some(level)), Some(Brightness { level, max: 10 }));
@@ -76,6 +78,27 @@ fn only_adjacent_levels_and_zero_is_not_off() {
         release(lcd, lease).unwrap();
         assert_eq!(lcd.value.get(), 50);
         assert!(!lease.exists());
+    });
+}
+
+#[test]
+fn wake_restores_the_selected_level_and_returns_control_to_the_ui() {
+    trial(|lcd, lease| {
+        let mut control = controller(lcd.clone(), lease, &lcd.level).unwrap();
+        for level in (0..10).rev().chain(1..=10) {
+            let expected = Brightness { level, max: 10 };
+            assert_eq!(control(Some(level)), Some(expected));
+            let native = lcd.value.get();
+            let mut guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
+            assert_eq!(lcd.value.get(), 0);
+            assert_eq!(fs::read(lease).unwrap(), [native, 0]);
+            assert_eq!(control(None), None);
+            assert_eq!(control(Some(level.abs_diff(1))), None);
+            assert_eq!(lcd.value.get(), 0);
+            guard.restore().unwrap();
+            assert_eq!(lcd.value.get(), native);
+            assert_eq!(control(None), Some(Brightness { level, max: 10 }));
+        }
     });
 }
 
@@ -148,7 +171,7 @@ fn interrupted_blackout_recovers_only_the_exact_transition() {
             assert!(!lease.exists());
         }
         lcd.value.set(0);
-        for invalid in [[0, 0], [0, 50], [46, 0], [50, 1]] {
+        for invalid in [[0, 0], [0, 50], [45, 0], [50, 1]] {
             fs::write(lease, invalid).unwrap();
             assert!(release(lcd, lease).is_err());
         }
@@ -157,28 +180,78 @@ fn interrupted_blackout_recovers_only_the_exact_transition() {
 }
 
 #[test]
-fn blackout_requires_unleased_verified_start() {
+fn blackout_requires_confirmed_brightness() {
     trial(|lcd, lease| {
         assert!(lcd.set(0).is_err());
         lcd.fail_read.set(true);
-        assert!(blackout(lcd.clone(), lease).is_err());
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
         for value in [0, 46, 51] {
             lcd.value.set(value);
-            assert!(blackout(lcd.clone(), lease).is_err());
+            assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
         }
         assert!(!lease.exists());
         lcd.value.set(50);
         fs::write(lease, [50, 46]).unwrap();
-        assert!(blackout(lcd.clone(), lease).is_err());
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
         assert_eq!(fs::read(lease).unwrap(), [50, 46]);
         assert_eq!(lcd.writes.get(), 0);
     });
 }
 
 #[test]
+fn dimmed_blackout_requires_ownership_and_preserves_external_changes() {
+    trial(|lcd, lease| {
+        let mut control = controller(lcd.clone(), lease, &lcd.level).unwrap();
+        assert!(control(Some(9)).is_some());
+        fs::remove_file(lease).unwrap();
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
+        fs::write(lease, [50, 46]).unwrap();
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
+        assert_eq!(lcd.writes.get(), 1);
+
+        fs::write(lease, [46, 46]).unwrap();
+        let mut guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
+        lcd.value.set(42);
+        assert!(guard.restore().is_err());
+        drop(guard);
+        assert!(release(lcd, lease).is_err());
+        assert_eq!(lcd.value.get(), 42);
+        assert_eq!(fs::read(lease).unwrap(), [46, 0]);
+    });
+}
+
+#[test]
+fn interrupted_dimmed_blackout_releases_to_start_not_the_wake_level() {
+    trial(|lcd, lease| {
+        for state in [46, 0] {
+            fs::write(lease, [46, 0]).unwrap();
+            lcd.value.set(state);
+            release(lcd, lease).unwrap();
+            assert_eq!(lcd.value.get(), START);
+            assert!(!lease.exists());
+        }
+    });
+}
+
+#[test]
+fn failed_blank_returns_the_dimmed_panel_to_the_ui() {
+    trial(|lcd, lease| {
+        let mut control = controller(lcd.clone(), lease, &lcd.level).unwrap();
+        let dim = control(Some(9)).unwrap();
+        lcd.fail_write.set(true);
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
+        assert_eq!(fs::read(lease).unwrap(), [46, 46]);
+        assert_eq!(control(None), Some(dim));
+        assert_eq!(lcd.value.get(), 46);
+        release(lcd, lease).unwrap();
+        assert_eq!(lcd.value.get(), START);
+    });
+}
+
+#[test]
 fn blackout_restores_on_drop_and_retries_failed_restore() {
     trial(|lcd, lease| {
-        let mut guard = blackout(lcd.clone(), lease).unwrap();
+        let mut guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
         assert_eq!(lcd.value.get(), 0);
         lcd.ignore.set(true);
         assert!(guard.restore().is_err());
@@ -187,7 +260,7 @@ fn blackout_restores_on_drop_and_retries_failed_restore() {
         drop(guard);
         assert_eq!(lcd.value.get(), 50);
         assert!(!lease.exists());
-        let mut guard = blackout(lcd.clone(), lease).unwrap();
+        let mut guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
         guard.restore().unwrap();
         guard.restore().unwrap();
         assert_eq!(lcd.value.get(), 50);
@@ -199,16 +272,16 @@ fn blackout_restores_on_drop_and_retries_failed_restore() {
 fn ambiguous_blank_is_recovered_before_returning_error() {
     trial(|lcd, lease| {
         lcd.fail_write.set(true);
-        assert!(blackout(lcd.clone(), lease).is_err());
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
         assert_eq!(lcd.value.get(), 50);
         assert!(!lease.exists());
         lcd.fail_readback.set(true);
-        assert!(blackout(lcd.clone(), lease).is_err());
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
         assert_eq!(lcd.value.get(), 50);
         assert_eq!(lcd.writes.get(), 4);
         assert!(!lease.exists());
         lcd.ignore.set(true);
-        assert!(blackout(lcd.clone(), lease).is_err());
+        assert!(blackout(lcd.clone(), lease, &lcd.level).is_err());
         assert!(!lease.exists());
     });
 }
@@ -216,7 +289,7 @@ fn ambiguous_blank_is_recovered_before_returning_error() {
 #[test]
 fn blackout_does_not_raise_an_external_level() {
     trial(|lcd, lease| {
-        let mut guard = blackout(lcd.clone(), lease).unwrap();
+        let mut guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
         lcd.value.set(46);
         assert!(guard.restore().is_err());
         drop(guard);
@@ -230,7 +303,7 @@ fn blackout_does_not_raise_an_external_level() {
 #[test]
 fn failed_drop_leaves_recovery_to_the_shell() {
     trial(|lcd, lease| {
-        let guard = blackout(lcd.clone(), lease).unwrap();
+        let guard = blackout(lcd.clone(), lease, &lcd.level).unwrap();
         lcd.fail_read.set(true);
         drop(guard);
         assert_eq!(lcd.value.get(), 0);

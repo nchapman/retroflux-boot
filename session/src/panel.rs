@@ -1,16 +1,19 @@
-//! A reversible display lease for the supervised RG40XX V library trial.
+//! A reversible LCD lease shared by brightness and Power on the RG40XX V.
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 // UI adjustments only dim, never blank or exceed startup brightness.
 const FLOOR: u8 = 10;
 const START: u8 = 50;
 const STEP: u8 = 4;
 const MAX: u8 = (START - FLOOR) / STEP;
-const BLACKOUT: [u8; 2] = [START, 0];
+// One LCD per supervisor. Power holds this lock from blank through
+// confirmed relight; UI requests never queue behind a sleeping device.
+static LEVEL: Mutex<u8> = Mutex::new(START);
 const LEASE: &str = "/tmp/retroflux-trial/panel-lease";
 
 fn on_scale(value: u8) -> bool {
@@ -84,26 +87,28 @@ impl Display for Lcd {
 }
 
 pub fn baseos() -> Option<impl FnMut(Option<u8>) -> Option<Brightness>> {
-    controller(Lcd::open().ok()?, Path::new(LEASE))
+    controller(Lcd::open().ok()?, Path::new(LEASE), &LEVEL)
 }
 
-fn controller(
-    lcd: impl Display,
-    lease: &Path,
-) -> Option<impl FnMut(Option<u8>) -> Option<Brightness>> {
+fn controller<'a>(
+    lcd: impl Display + 'a,
+    lease: &'a Path,
+    level: &'a Mutex<u8>,
+) -> Option<impl FnMut(Option<u8>) -> Option<Brightness> + 'a> {
+    let _guard = level.try_lock().ok()?;
     if lcd.read().ok()? != START || lease.try_exists().ok()? {
         return None;
     }
-    let mut expected = START;
     let mut active = true;
     Some(move |target| {
         if !active {
             return None;
         }
-        let result = adjust(&lcd, lease, expected, target);
+        let mut expected = level.try_lock().ok()?;
+        let result = adjust(&lcd, lease, *expected, target);
         match result {
             Ok(level) => {
-                expected = FLOOR + STEP * level;
+                *expected = FLOOR + STEP * level;
                 Some(Brightness { level, max: MAX })
             }
             Err(error) => {
@@ -146,26 +151,39 @@ fn publish(lease: &Path, levels: [u8; 2]) -> io::Result<()> {
     fs::rename(pending, lease)
 }
 
-/// Only for the physical-button trial, with the UI brightness worker disabled.
 pub fn blank() -> io::Result<Blackout<'static>> {
-    blackout(Lcd::open()?, Path::new(LEASE))
+    blackout(Lcd::open()?, Path::new(LEASE), &LEVEL)
 }
 
 #[must_use = "dropping the guard restores the backlight"]
 pub struct Blackout<'a> {
     display: Box<dyn Display>,
-    lease: Option<&'a Path>,
+    lease: &'a Path,
+    level: Option<MutexGuard<'a, u8>>,
 }
 
-fn blackout(display: impl Display + 'static, lease: &Path) -> io::Result<Blackout<'_>> {
-    if display.read()? != START {
-        return Err(io::Error::other("LCD not at startup brightness"));
+fn blackout<'a>(
+    display: impl Display + 'static,
+    lease: &'a Path,
+    level: &'a Mutex<u8>,
+) -> io::Result<Blackout<'a>> {
+    let level = level
+        .lock()
+        .map_err(|_| io::Error::other("LCD worker failed"))?;
+    let current = display.read()?;
+    if current != *level || !on_scale(current) {
+        return Err(io::Error::other("LCD not at the confirmed brightness"));
     }
-    File::create_new(lease)?.write_all(&BLACKOUT)?;
+    // Never take over an ambiguous adjustment or a missing dimming lease.
+    if (current != START || lease.try_exists()?) && fs::read(lease)? != [current, current] {
+        return Err(io::Error::other("LCD adjustment not confirmed"));
+    }
+    publish(lease, [current, 0])?;
     // Arm Drop before the ioctl: even a failed write may have blanked the LCD.
     let guard = Blackout {
         display: Box::new(display),
-        lease: Some(lease),
+        lease,
+        level: Some(level),
     };
     guard.display.write(0)?;
     if guard.display.read()? != 0 {
@@ -176,12 +194,20 @@ fn blackout(display: impl Display + 'static, lease: &Path) -> io::Result<Blackou
 
 impl Blackout<'_> {
     pub fn restore(&mut self) -> io::Result<()> {
-        if let Some(lease) = self.lease {
-            if fs::read(lease)? != BLACKOUT {
+        if let Some(level) = self.level.as_deref().copied() {
+            let levels = [level, 0];
+            if fs::read(self.lease)? != levels {
                 return Err(io::Error::other("LCD blackout lease changed"));
             }
-            restore_levels(self.display.as_ref(), lease, &BLACKOUT)?;
-            self.lease = None;
+            // Wake resumes the chosen level. Only final shell recovery
+            // releases the session's dimming lease back to firmware.
+            restore_level(self.display.as_ref(), &levels, level)?;
+            if level == START {
+                fs::remove_file(self.lease)?;
+            } else {
+                publish(self.lease, [level, level])?;
+            }
+            self.level = None;
         }
         Ok(())
     }
@@ -202,25 +228,25 @@ fn release(display: &impl Display, lease: &Path) -> io::Result<()> {
     let [before, after] = levels.as_slice() else {
         return Err(io::ErrorKind::InvalidData.into());
     };
-    if levels != BLACKOUT
-        && (before.abs_diff(*after) > STEP || !levels.iter().copied().all(on_scale))
+    if !on_scale(*before) || (*after != 0 && (!on_scale(*after) || before.abs_diff(*after) > STEP))
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    restore_levels(display, lease, &levels)
+    restore_level(display, &levels, START)?;
+    fs::remove_file(lease)
 }
 
-fn restore_levels(display: &dyn Display, lease: &Path, levels: &[u8]) -> io::Result<()> {
+fn restore_level(display: &dyn Display, levels: &[u8], target: u8) -> io::Result<()> {
     let current = display.read()?;
-    if current != START {
+    if current != target {
         if !levels.contains(&current) {
             return Err(io::Error::other(
                 "LCD level no longer belongs to this trial",
             ));
         }
-        display.set(START)?;
+        display.set(target)?;
     }
-    fs::remove_file(lease)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -151,8 +151,8 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
             if !panel {
                 return Err(io::Error::other("button trial requires the panel lease"));
             }
-            // The button worker has exclusive use of the display lease.
-            panel = false;
+            // Only the standalone card shares the LCD lease with Power.
+            panel = standalone.is_some();
         }
         let (server, client) = UnixStream::pair()?;
         Some((trial, server, client))

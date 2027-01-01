@@ -263,7 +263,9 @@ or polling interval is needed.
 
 ### Brightness trial
 
-Only the interactive BaseOS trial grants `RETROFLUX_SESSION_BRIGHTNESS=1`.
+The interactive BaseOS launcher grants `RETROFLUX_SESSION_BRIGHTNESS=1`
+for the library. The standalone launcher extends it to play and Pause.
+Other physical Power trials reserve the panel for blanking.
 Battery and brightness workers serialize entire exchanges on the same
 stream. The [brightness transcript](../session/tests/fixtures/brightness-v1.jsonl)
 alternates requests and replies. IDs start at 1, advance by one for each
@@ -284,6 +286,11 @@ adjustment disables the trial provider; a read retry cannot re-enable it.
 No automatic retries or queued adjustments. A 500 ms exchange timeout retires
 the client stream, not necessarily an in-flight ioctl. The launcher still
 [checks for recovery](baseos.md#session-brightness) after the supervisor exits.
+
+In standalone mode the Power worker takes the same lock as adjustment
+and holds it from blank through verified relight. A racing brightness
+request gets `null` without blocking the shared stream or queuing a write
+for wake. Start with a fresh read after an unavailable reply.
 
 ### Speaker volume trial
 

@@ -98,6 +98,10 @@ Handheld and supervisor builds with standalone support. Keep the V
 attended and charged. Leave headphones and HDMI disconnected; there is
 no hotplug protection or validated low-battery shutdown policy.
 
+- Hold **Menu** and tap **Volume −/+** to adjust brightness in the
+  library, during play or on Pause. Wait for the readback before stepping
+  again. Sleep keeps that setting; shutdown returns it to the firmware
+  level. Volume alone adjusts the speaker.
 - Tap Power to [sleep or wake](#attended-suspend-to-ram-rg40xx-v-only).
   To **shut down**, hold Power while awake. Shutdown starts at 1.2 seconds
   without waiting for release. Let go once shutdown starts; don't keep
@@ -455,20 +459,28 @@ RAM log because disconnecting USB also disconnects ADB.
 
 ### Session brightness
 
-Both interactive modes opt into [the brightness exchange](architecture.md#brightness-trial).
+Both interactive modes opt into [the brightness exchange](architecture.md#brightness-trial)
+unless a one-shot physical Power trial owns the panel. Standalone sessions
+share the panel with Power.
 Use Start → L → Device, then Left or Right. Logical 0–10 maps to **10–50**
 in steps of four. Even the lowest setting keeps the backlight on, and
 the highest is the firmware's starting value, not maximum panel power.
 Don't run with HDMI, a second panel controller or a different starting level.
 
 [BaseOS charger-wait](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/src/charger-wait.c)
-shows the LCD 0 ioctl ABI on `/dev/disp`. The trial never blanks the
+shows the LCD 0 ioctl ABI on `/dev/disp`. Only Power can blank the
 screen. The supervisor records the before/after pair in a RAM lease before
 writing and narrows it to the confirmed level after readback. The shell
 runs `restore-panel` after supervisor exit, independently of mixer cleanup.
 If a lease remains or restoration fails, stop and inspect the panel and
 logs. Do not clear RAM or rearm. An unexpected level isn't overwritten.
 This does not protect against losing the launcher itself or power.
+
+On standalone sleep the supervisor checks the last confirmed native
+level and records that level and zero before blanking. Wake restores the
+chosen level and hands the lease back to the brightness control. If the
+supervisor dies instead, the shell can recover from either side of that
+transition to firmware level 50.
 
 On the V, a RAM probe read back every step from 50 to 40 and restored 50.
 A temporary Handheld build supplied scripted keyboard events to its input
@@ -581,7 +593,9 @@ mixer and LCD. TF1 write counters didn't change.
 In either interactive trial, tap **Volume −/+** to step the speaker level. Hold **Menu** and tap **Volume −/+** for brightness. Both
 orders of overlapping presses count as a chord. Menu alone acts on release.
 Wait for readback between steps. Only `listen` supports in-game and paused
-volume changes. Brightness stays library-only. Only the separate [button trial](#try-one-physical-power-cycle-without-suspending) opens an extra key reader; it never grabs input.
+volume changes. Brightness stays library-only outside the
+[standalone launcher](#standalone-boot-and-shutdown). Physical Power modes
+open an extra key reader; it never grabs input.
 
 The V's live device tree labels Menu, Volume − and Volume + as Linux codes
 312, 114 and 115. The controller advertises 304–316, 354, 1, 114 and 115 in
