@@ -1,5 +1,6 @@
 //! Passive evdev reader for the RG40XX V BaseOS button trial.
 use std::{
+    cell::Cell,
     fs::{self, File},
     io::{self, ErrorKind, Read},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
@@ -59,6 +60,20 @@ pub(super) fn open() -> io::Result<File> {
     Ok(file)
 }
 
+pub(super) fn released(fd: libc::c_int) -> io::Result<bool> {
+    // EVIOCGKEY returns a bitmap indexed by key code, not a list of events.
+    let mut bits = [0u8; 16];
+    let get = libc::_IOR::<[u8; 16]>(b'E' as u32, 0x18);
+    // SAFETY: the caller owns the evdev handle throughout; the ioctl
+    // copies at most the encoded buffer size and retains no pointer.
+    let n = unsafe { libc::ioctl(fd, get, bits.as_mut_ptr()) };
+    if n < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let key = usize::from(KEY_POWER);
+    Ok(n as usize == bits.len() && bits[key / 8] & (1 << (key % 8)) == 0)
+}
+
 fn now() -> io::Result<Duration> {
     let mut t = libc::timespec {
         tv_sec: 0,
@@ -73,12 +88,21 @@ fn now() -> io::Result<Duration> {
 
 #[derive(Default)]
 pub(super) struct Taps {
-    pressed: Option<Duration>,
+    pressed: Cell<Option<Duration>>,
+    accept_after: Cell<Duration>,
 }
 
 impl Taps {
+    // Compare event timestamps, not read time: the wake press can be queued
+    // through driver resume or split across the host's neutral-input barrier.
+    pub(super) fn rearm(&self) -> io::Result<()> {
+        self.pressed.set(None);
+        self.accept_after.set(now()? + MAX_TAP);
+        Ok(())
+    }
+
     // Stop at the first tap, leaving any second tap readable for the next poll.
-    pub(super) fn read(&mut self, mut file: &File) -> io::Result<bool> {
+    pub(super) fn read(&self, mut file: &File) -> io::Result<bool> {
         let mut bytes = [0; size_of::<libc::input_event>()];
         for _ in 0..16 {
             match file.read(&mut bytes) {
@@ -102,9 +126,14 @@ impl Taps {
                 return Err(ErrorKind::InvalidData.into());
             }
             let at = Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+            if at < self.accept_after.get() {
+                continue;
+            }
             match event.value {
                 1 => {
-                    self.pressed.get_or_insert(at);
+                    if self.pressed.get().is_none() {
+                        self.pressed.set(Some(at));
+                    }
                 }
                 2 => (),
                 0 => {
@@ -151,7 +180,7 @@ mod tests {
     #[test]
     fn matching_edges_survive_poll_boundaries_and_leave_second_tap_queued() {
         let (file, peer) = stream();
-        let mut taps = Taps::default();
+        let taps = Taps::default();
         let end = now().unwrap();
         let first = end - Duration::from_millis(200);
         send(&peer, first - MAX_TAP, EV_KEY, KEY_POWER, 1);
@@ -170,6 +199,29 @@ mod tests {
         assert!(taps.read(&file).unwrap());
         assert!(taps.read(&file).unwrap());
         assert!(!taps.read(&file).unwrap());
+    }
+
+    #[test]
+    fn wake_edges_and_presses_straddling_rearm_cannot_trigger_a_second_sleep() {
+        let (file, peer) = stream();
+        let taps = Taps::default();
+        let end = now().unwrap();
+        let queued = end - Duration::from_millis(200);
+        send(&peer, queued, EV_KEY, KEY_POWER, 1);
+        assert!(!taps.read(&file).unwrap());
+        taps.rearm().unwrap();
+        send(&peer, queued, EV_KEY, KEY_POWER, 0);
+        send(&peer, queued, EV_KEY, KEY_POWER, 1);
+        send(&peer, end, EV_KEY, KEY_POWER, 0);
+        assert!(!taps.read(&file).unwrap());
+        // A delayed read must still reject an old down with a fresh release.
+        taps.accept_after.set(end - Duration::from_millis(50));
+        send(&peer, queued, EV_KEY, KEY_POWER, 1);
+        send(&peer, end, EV_KEY, KEY_POWER, 0);
+        assert!(!taps.read(&file).unwrap());
+        send(&peer, end, EV_KEY, KEY_POWER, 1);
+        send(&peer, end, EV_KEY, KEY_POWER, 0);
+        assert!(taps.read(&file).unwrap());
     }
 
     #[test]

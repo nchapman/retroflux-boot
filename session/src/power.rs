@@ -1,6 +1,7 @@
-//! Supervised lifecycle trials. Never request kernel sleep or OS shutdown.
+//! Supervised lifecycle trials. Only explicit "suspend" can request kernel sleep.
 mod button;
 mod key;
+mod suspend;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -24,7 +25,10 @@ struct Message {
 
 impl Trial {
     pub fn parse(value: &OsStr) -> io::Result<Self> {
-        if let Some(reason) = ["button", "live"].into_iter().find(|&name| value == name) {
+        if let Some(reason) = ["button", "live", "suspend"]
+            .into_iter()
+            .find(|&name| value == name)
+        {
             return Ok(Self { reason, seconds: 0 });
         }
         let invalid = || io::Error::new(ErrorKind::InvalidInput, "invalid RETROFLUX_TRIAL_POWER");
@@ -48,12 +52,16 @@ impl Trial {
     }
 
     pub fn live(&self) -> bool {
-        self.reason == "live"
+        matches!(self.reason, "live" | "suspend")
     }
 
-    pub fn serve(self, mut stream: UnixStream) {
+    pub fn serve(self, mut stream: UnixStream, audio_ready: impl FnMut() -> bool) {
         if self.physical() {
-            if let Err(error) = button::serve(&mut stream, self.live()) {
+            if let Err(error) = button::serve(
+                &mut stream,
+                self.live(),
+                (self.reason == "suspend").then_some(audio_ready),
+            ) {
                 eprintln!("session: button trial aborted: {error}");
             }
             return;
@@ -195,11 +203,20 @@ mod tests {
 
     #[test]
     fn strict_selection() {
-        for value in ["tap:1", "hold:60", "idle:5", "button", "live"] {
+        for value in ["tap:1", "hold:60", "idle:5", "button", "live", "suspend"] {
             assert!(Trial::parse(value.as_ref()).is_ok());
         }
         for value in [
-            "", "tap", "off:2", "tap:0", "tap:61", "idle:+2", "hold:1:2", "button:1",
+            "",
+            "tap",
+            "off:2",
+            "tap:0",
+            "tap:61",
+            "idle:+2",
+            "hold:1:2",
+            "button:1",
+            "suspend:1",
+            "suspend ",
         ] {
             assert!(Trial::parse(value.as_ref()).is_err());
         }

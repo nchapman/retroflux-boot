@@ -459,6 +459,19 @@ validated response renews the 90-second watchdog. Handheld must service
 the heartbeat on the SDL thread even with input and presentation inhibited.
 Loss of the stream aborts the trial; the LCD lease still covers recovery.
 
+The separately armed [attended suspend trial](baseos.md#attended-suspend-to-ram-rg40xx-v-only)
+uses the same live transcript. Only the supervisor can select it. Instead
+of waiting for a second tap after `prepared`, it checks for a last-minute
+tap, pending key or stream data, a held key, and the original preparation
+deadline. It issues at most one kernel request per ticket and requires the
+success counter to advance by exactly one without failures. Recheck the
+gain lease with PCM closed before relighting. Reject queued Power events,
+partial presses and the first 600 ms after rearm by monotonic event time.
+This bounds wake echo, not the race between the last input check and
+kernel entry: the V's USB gadget can block `wakeup_count` indefinitely.
+Keep the trial attended and off by default until physical wake and
+independent emergency protection are established.
+
 Normal shutdown is different: ask the host to close via the existing game
 teardown path, report failures and return through the launcher. Neither
 hardware cutoffs nor forced termination promise a final save. Never defeat

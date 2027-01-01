@@ -198,9 +198,14 @@ fn supervise(probe: bool, playback: Option<volume::Playback>, seconds: u32) -> i
     drop(client);
     if let Some((trial, server, client)) = power {
         drop(client);
+        let mut audio = lease.as_ref().map(|lease| lease.controller(child.id()));
         if let Err(error) = std::thread::Builder::new()
             .name("trial-power".into())
-            .spawn(move || trial.serve(server))
+            .spawn(move || {
+                trial.serve(server, || {
+                    audio.as_mut().is_some_and(|read| read(None).is_some())
+                })
+            })
         {
             eprintln!("session: power trial unavailable: {error}");
         }

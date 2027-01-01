@@ -93,15 +93,22 @@ test -z "${RETROFLUX_POWER_FD+x}" && test -z "${RETROFLUX_SESSION_MODEL+x}" && t
 }
 
 #[test]
-fn power_requires_a_verified_muted_library_lease_before_launch() {
+fn power_requires_a_verified_playback_mode_before_launch() {
     let trial = Trial::new("power");
     trial.install("#!/bin/sh\necho launched\n");
-    for (mode, grant) in [("probe", "1"), ("library", "0"), ("listen", "1")] {
+    for (mode, grant, power) in [
+        ("probe", "1", "tap:1"),
+        ("library", "0", "tap:1"),
+        ("listen", "1", "tap:1"),
+        ("probe", "1", "suspend"),
+        ("library", "1", "suspend"),
+        ("listen", "1", "suspend"),
+    ] {
         let output = trial
             .session()
             .arg(mode)
             .env("RETROFLUX_TRIAL_VOLUME", grant)
-            .env("RETROFLUX_TRIAL_POWER", "tap:1")
+            .env("RETROFLUX_TRIAL_POWER", power)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(125));

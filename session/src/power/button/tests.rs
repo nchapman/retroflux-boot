@@ -18,6 +18,14 @@ struct Trial {
 
 impl Trial {
     fn start(grace: Duration, recovery: Duration) -> Self {
+        Self::with_sleep(grace, recovery, None::<fn(Instant) -> io::Result<bool>>)
+    }
+
+    fn with_sleep(
+        grace: Duration,
+        recovery: Duration,
+        mut sleep: Option<impl FnMut(Instant) -> io::Result<bool> + Send + 'static>,
+    ) -> Self {
         let (mut stream, peer) = UnixStream::pair().unwrap();
         let (mut input, tap) = UnixStream::pair().unwrap();
         let (light, lit) = mpsc::channel();
@@ -28,10 +36,19 @@ impl Trial {
                 input.read_exact(&mut [0])?;
                 Ok(true)
             })?;
-            watch.cycle(Instant::now(), grace, recovery, || {
-                light.send(()).unwrap();
-                Ok(())
-            })
+            if sleep.is_some() {
+                watch.heartbeat = Some(WAIT);
+            }
+            watch.cycle(
+                Instant::now(),
+                grace,
+                recovery,
+                || {
+                    light.send(()).unwrap();
+                    Ok(())
+                },
+                sleep.as_mut().map(|run| run as Sleep<'_>),
+            )
         });
         let mut trial = Self {
             peer,
@@ -147,10 +164,16 @@ fn live_standby_waits_for_input_then_rearms_for_another_cycle() {
         watch.heartbeat = Some(SHORT);
         for grace in [Duration::ZERO, WAIT] {
             watch.wait_tap(|| Ok(()))?;
-            watch.cycle(Instant::now(), grace, WAIT, || {
-                light.send(()).unwrap();
-                Ok(())
-            })?;
+            watch.cycle(
+                Instant::now(),
+                grace,
+                WAIT,
+                || {
+                    light.send(()).unwrap();
+                    Ok(())
+                },
+                None,
+            )?;
             watch.rearm()?;
             ready.send(()).unwrap();
         }
@@ -183,6 +206,55 @@ fn live_standby_waits_for_input_then_rearms_for_another_cycle() {
         }
     }
     task.join().unwrap().unwrap();
+}
+
+#[test]
+fn only_a_confirmed_suspend_resumes_without_a_second_tap() {
+    for success in [true, false] {
+        let (calls, call) = mpsc::channel();
+        let mut trial = Trial::with_sleep(
+            Duration::ZERO,
+            WAIT,
+            Some(move |_| {
+                calls.send(()).unwrap();
+                Ok(success)
+            }),
+        );
+        trial
+            .peer
+            .write_all(b"{\"v\":1,\"op\":\"quiet\",\"id\":1}\n")
+            .unwrap();
+        assert!(trial.read().contains("prepare"));
+        assert!(call.try_recv().is_err());
+        trial
+            .peer
+            .write_all(b"{\"v\":1,\"op\":\"prepared\",\"id\":1}\n")
+            .unwrap();
+        trial.finish(if success { "wake" } else { "cancel" });
+        assert_eq!(call.into_iter().count(), 1);
+    }
+}
+
+#[test]
+fn second_tap_or_untrusted_checkpoint_never_calls_suspend() {
+    for (op, id, tap) in [
+        ("failed", 1, false),
+        ("prepared", 2, false),
+        ("prepared", 1, true),
+    ] {
+        let mut trial =
+            Trial::with_sleep(Duration::ZERO, WAIT, Some(|_| panic!("unexpected suspend")));
+        trial
+            .peer
+            .write_all(b"{\"v\":1,\"op\":\"quiet\",\"id\":1}\n")
+            .unwrap();
+        assert!(trial.read().contains("prepare"));
+        if tap {
+            trial.tap.write_all(&[1]).unwrap();
+        }
+        writeln!(trial.peer, "{{\"v\":1,\"op\":\"{op}\",\"id\":{id}}}").unwrap();
+        trial.finish(if tap { "wake" } else { "cancel" });
+    }
 }
 
 #[test]

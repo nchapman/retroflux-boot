@@ -241,6 +241,55 @@ the **CPU stays awake**, and the backlight is not a power indicator.
 [Watchdog heartbeats](architecture.md#power-is-a-negotiated-transition)
 cover the responsive session, not a hung frontend or lost input device.
 
+### Attended suspend-to-RAM (RG40XX V only)
+
+Only for a supervised test on BaseOS 1.7.2 with the TF2 trial, a charged
+battery, a known wake path and nobody else handling Power. Use the same
+interactive setup, but explicitly request `suspend` (one line, LF terminated)
+in the RAM power file **instead of** `live`. This is not enabled on boot or
+by any menu setting. There is no idle timer, alarm or automatic retry.
+Keep the speaker and display connections unchanged. Use disposable saves.
+
+- Tap and release normally. A second tap during the five-second grace period
+  still cancels sleep and returns to the previous play/pause state.
+- After both checkpoints and audio release, the supervisor checks the
+  idle route and gain, panel, wake capability, system state, battery (at
+  least 25%) and temperature (below 65 °C). The kernel request is `mem`.
+  USB debugging can disconnect. A tap during the kernel transition can be
+  lost; let entry finish before waking with a **short** Power press.
+- Verify [the sleep criteria](../PLAN.md#11-verification-criteria), including
+  kernel logs. On a denied or unconfirmed request expect Pause, not
+  automatic play. On unsafe audio readback the session exits. Stop on
+  failed wake or unexpected shutdown. This is not an emergency shutdown
+  policy or approval for unattended use.
+
+A one-shot instrumented Pulse run (timed entry and RTC alarm) recorded
+`PM: Suspending system (mem)`, 16.713 seconds suspended, one success and
+no failures. The same game process presented 359 frames in 6.04 seconds
+after resume with no reported audio underruns. This demonstrates kernel
+sleep, not physical wake, audible output or battery drain.
+
+In a second instrumented run, one Pulse process survived three more
+`mem` cycles (11.939, 50.282 and 15.699 seconds suspended). Timers replaced
+the initiating tap and armed the RTC; the interactive build does neither.
+The last wake preserved manual Pause. A separate 761 ms early wake in
+the same run kept audio open without another suspend. After each return
+to play the LCD read 50, SDL had focus and the controller was present.
+No dropped audio, underruns or xruns were reported. Two simulated hold
+requests then closed separate sessions cleanly; the second loaded the
+first's auto state. TF1 write counters did not advance.
+
+For a battery-only measurement, disconnect USB **before** entering sleep
+and keep it unplugged through wake. The RAM log samples uptime, USB state,
+percentage and the reported charge counter around the request. Use the
+kernel log for time asleep. Discard powered or interrupted runs; a short
+run with no visible gauge change is not evidence of zero drain.
+
+BaseOS 1.7.2's normal [quiesce helper](https://github.com/pvaibhav/BaseOS/blob/v1.7.2/rootfs/overlay/usr/share/baseos/power-quiesce.sh)
+refreshes `/data/random-seed` when `/data` is writable. On this V that is
+TF1, not the games card. Test orderly game exit separately; do not use
+forced poweroff or bypass storage protections to avoid this write.
+
 ### Battery status
 
 The [trial supervisor](architecture.md#read-only-battery-trial) now supplies
@@ -466,9 +515,9 @@ not a fix for animated launches or a measurement of physical scanout.
 
 **Next attended checks:** confirm speaker mute and usable loudness across the
 new range, starting low. Then test headphone policy, independent emergency
-protection and graceful
-recovery before considering an unattended install. No suspend, reboot or
-poweroff tested here.
+protection and graceful recovery before considering an unattended install.
+See [attended suspend](#attended-suspend-to-ram-rg40xx-v-only) for the
+separate kernel test. No reboot or poweroff tested here.
 
 ## Ownership to verify
 

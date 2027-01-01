@@ -1,6 +1,6 @@
-//! The trial blanks the backlight, never the framebuffer or the kernel.
+//! Physical Power trials share one save and input protocol.
 //! A single poll owner can relight the panel even while the core is saving.
-use super::{Message, key, parse, receive};
+use super::{Message, key, parse, receive, suspend};
 use crate::panel;
 use std::{
     io::{self, ErrorKind, Read, Write},
@@ -30,20 +30,43 @@ fn handshake(stream: &mut UnixStream, live: bool) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn serve(stream: &mut UnixStream, live: bool) -> io::Result<()> {
+type Sleep<'a> = &'a mut dyn FnMut(Instant) -> io::Result<bool>;
+
+pub(super) fn serve(
+    stream: &mut UnixStream,
+    live: bool,
+    audio: Option<impl FnMut() -> bool>,
+) -> io::Result<()> {
     handshake(stream, live)?;
     let input = key::open()?;
-    let mut taps = key::Taps::default();
+    let taps = key::Taps::default();
+    let input_fd = input.as_raw_fd();
+    let peer = stream.as_raw_fd();
+    let mut sleep =
+        audio.map(|mut ready| move |deadline| suspend::enter(input_fd, peer, deadline, &mut ready));
     let mut watch = Watch::new(stream, input.as_raw_fd(), || taps.read(&input))?;
     if live {
-        eprintln!("session: live Power ready");
+        if sleep.is_some() {
+            eprintln!("session: attended suspend ready");
+        } else {
+            eprintln!("session: live Power ready");
+        }
         watch.heartbeat = Some(Duration::from_secs(25));
         loop {
             watch.wait_tap(|| Ok(()))?;
             let start = Instant::now();
             let mut panel = panel::blank()?;
-            watch.cycle(start, GRACE, RECOVERY, || panel.restore())?;
+            watch.cycle(
+                start,
+                GRACE,
+                RECOVERY,
+                || panel.restore(),
+                sleep.as_mut().map(|run| run as Sleep<'_>),
+            )?;
             watch.rearm()?;
+            if sleep.is_some() {
+                taps.rearm()?;
+            }
         }
     }
     eprintln!("session: watching for one short Power tap");
@@ -54,7 +77,7 @@ pub(super) fn serve(stream: &mut UnixStream, live: bool) -> io::Result<()> {
     }
     let start = Instant::now();
     let mut panel = panel::blank()?;
-    watch.cycle(start, GRACE, RECOVERY, || panel.restore())
+    watch.cycle(start, GRACE, RECOVERY, || panel.restore(), None)
 }
 
 enum Event {
@@ -153,6 +176,7 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
         grace: Duration,
         recovery: Duration,
         mut restore: impl FnMut() -> io::Result<()>,
+        sleep: Option<Sleep<'_>>,
     ) -> io::Result<()> {
         let end = start + recovery;
         let mut wake = false;
@@ -195,6 +219,17 @@ impl<'a, F: FnMut() -> io::Result<bool>> Watch<'a, F> {
                 }
             }
             if !wake && phase == Phase::Prepared && self.heartbeat.is_some() {
+                if let Some(run) = sleep {
+                    // Let an arriving second tap win over suspend. Never
+                    // commit while a reply is still arriving or overdue.
+                    match self.next(end.min(Instant::now() + Duration::from_millis(30)))? {
+                        Event::Tap => break "wake",
+                        Event::Timer if self.used == 0 && Instant::now() < end => {
+                            break if run(end)? { "wake" } else { "cancel" };
+                        }
+                        _ => break "cancel",
+                    }
+                }
                 self.wait_tap(&mut restore)?;
                 wake = true;
             }

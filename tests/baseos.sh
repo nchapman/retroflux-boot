@@ -70,7 +70,7 @@ if [ -e "$HOME/power" ]; then
     read -r expected <"$HOME/power"
     [ "$RETROFLUX_TRIAL_POWER" = "$expected" ] || exit 1
     if [ "$request" = listen ]; then
-        [ "$expected" = live ] || exit 1
+        case $expected in live|suspend) ;; *) exit 1 ;; esac
         printf '\006\371' | cmp - "$HOME/speaker.saved"
         printf '\010\367' >"$HOME/speaker.changed"
     fi
@@ -176,6 +176,21 @@ baseos_tests() {
 	called 'session listen'
 	printf '\036\341' | cmp - "$trial/../rg40xxv-speaker-v1" || fail 'live trial changed preference'
 	absent poweroff
+
+	baseos_fixture 'attended suspend starts low and leaves saved volume alone'
+	echo listen >"$ram/request"
+	echo suspend >"$ram/power"
+	printf '\036\341' >"$trial/../rg40xxv-speaker-v1"
+	boot || fail 'suspend not passed to supervisor'
+	called 'session listen'
+	printf '\036\341' | cmp - "$trial/../rg40xxv-speaker-v1" || fail 'suspend changed preference'
+	absent poweroff
+
+	baseos_fixture 'malformed suspend request'
+	echo listen >"$ram/request"
+	printf 'suspend\nextra\n' >"$ram/power"
+	if boot; then fail 'ambiguous suspend request'; fi
+	absent session
 
 	baseos_fixture 'no button trial with sound'
 	echo listen >"$ram/request"
